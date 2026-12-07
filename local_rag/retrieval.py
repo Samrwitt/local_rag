@@ -28,6 +28,85 @@ def re_search_generic_media(normalized: str) -> bool:
         )
     )
 
+
+def _apply_clip_boost(question: str, prepared, meta_by_id: dict, dense_scored: list) -> None:
+    """If CLIP vectors exist, lift image chunks that match the query visually."""
+    norm = (prepared.normalized or question or "").lower()
+    visual = bool(
+        re.search(r"\b(photo|photos|picture|pictures|image|images|pic|screenshot)\b", norm)
+        or re.search(r"\b(mountains?|beach|food|hotel|landmark|street|cafe)\b", norm)
+    )
+    if not visual:
+        return
+    try:
+        from local_rag.vision import clip_text_embedding
+
+        qclip = clip_text_embedding(prepared.normalized or question)
+    except Exception:
+        return
+    if qclip is None:
+        return
+    qclip = np.asarray(qclip, dtype=np.float32)
+    try:
+        with store.connect() as conn:
+            rows = conn.execute(
+                "SELECT path, clip_vector FROM files WHERE kind = 'image' AND clip_vector IS NOT NULL"
+            ).fetchall()
+    except Exception:
+        return
+    path_score = {}
+    for row in rows:
+        blob = row["clip_vector"]
+        if not blob:
+            continue
+        vec = np.frombuffer(blob, dtype=np.float32)
+        path_score[row["path"]] = float(vec @ qclip)
+    if not path_score:
+        return
+    by_id = {doc_id: i for i, (doc_id, _) in enumerate(dense_scored)}
+    for doc_id, meta in meta_by_id.items():
+        if meta.get("kind") != "image":
+            continue
+        score = path_score.get(meta.get("path"))
+        if score is None:
+            continue
+        meta["clip_score"] = score
+        boost = 0.12 * max(0.0, score)
+        if doc_id in by_id:
+            old = dense_scored[by_id[doc_id]][1]
+            dense_scored[by_id[doc_id]] = (doc_id, old + boost)
+        else:
+            dense_scored.append((doc_id, score + boost))
+
+
+def _missing_trip_country_evidence(trip_hints: dict | None) -> bool:
+    """True when the user asked for a trip/country that is not in the index."""
+    hints = trip_hints or {}
+    country = hints.get("country")
+    if not country:
+        return False
+    # Require trip-ish wording OR an explicit year so plain "Italy" docs still search.
+    if not (hints.get("trip") or hints.get("year")):
+        return False
+    want = str(country).lower()
+    try:
+        with store.connect() as conn:
+            rows = conn.execute("SELECT country, path, name FROM files").fetchall()
+    except Exception:
+        return True
+    for row in rows:
+        if (row["country"] or "").lower() == want:
+            return False
+        blob = f"{row['path'] or ''} {row['name'] or ''}".lower()
+        if want in blob or want.replace(" ", "") in blob.replace(" ", ""):
+            return False
+        # Common aliases for Italy / UK etc.
+        if want == "italy" and re.search(r"\b(italy|italia|rome|roma|milan|florence)\b", blob):
+            return False
+        if want == "ethiopia" and re.search(r"\b(ethiopia|addis)\b", blob):
+            return False
+    return True
+
 from local_rag import confidence, conversation, kb, store
 from local_rag.explain import attach_explanations
 from local_rag.hybrid import attach_meta, reciprocal_rank_fusion
@@ -52,6 +131,7 @@ def _doc_candidates(
 ) -> tuple[list[tuple[str, float]], list[tuple[str, float]], list[tuple[str, float]], dict[str, dict]]:
     """Dense + lexical + legacy hybrid over indexed document chunks."""
     from local_rag.embedder import embed_query
+    from local_rag.vector_index import get_index
 
     meta_by_id: dict[str, dict] = {}
     dense_ranking: list[tuple[str, float]] = []
@@ -59,10 +139,8 @@ def _doc_candidates(
     legacy_ranking: list[tuple[str, float]] = []
     hints = trip_hints or {}
 
-    with store.connect() as conn:
-        rows = conn.execute(
-            "SELECT id, path, ordinal, text, kind, captured_at, country, city, roles, vector FROM chunks"
-        ).fetchall()
+    index = get_index()
+    rows = index.rows
     if not rows:
         return dense_ranking, lexical_ranking, legacy_ranking, meta_by_id
 
@@ -71,6 +149,8 @@ def _doc_candidates(
         t for t in re.findall(r"[a-z0-9]{3,}", (prepared.normalized or question).lower())
         if t not in {"the", "and", "for", "with", "from", "that", "this", "have", "what", "when", "where", "your", "you"}
     }
+    # Batch dense similarity (FAISS when installed and corpus is large enough).
+    dense_hits = {doc_id: score for doc_id, score in index.scores(qvec)}
     dense_scored = []
     name_scored = []
     lex_docs = []
@@ -97,12 +177,10 @@ def _doc_candidates(
             "lang": prepared.language,
         }
         meta_by_id[doc_id] = meta
-        blob = row["vector"]
         name_terms = set(re.findall(r"[a-z0-9]{3,}", name.lower().replace("_", " ").replace("-", " ")))
         name_overlap = (len(query_terms & name_terms) / len(query_terms)) if query_terms else 0.0
-        if blob:
-            vec = np.frombuffer(blob, dtype=np.float32)
-            cos = float(vec @ qvec)
+        if doc_id in dense_hits:
+            cos = dense_hits[doc_id]
             # Soft metadata boosts for trip-style filters + filename overlap.
             boost = 0.0
             if hints.get("country") and (row["country"] or "").lower() == str(hints["country"]).lower():
@@ -120,6 +198,9 @@ def _doc_candidates(
             name_scored.append((doc_id, name_overlap))
             meta["legacy_score"] = max(float(meta.get("legacy_score") or 0.0), 0.55 + 0.4 * name_overlap)
         lex_docs.append(LexDoc(doc_id=doc_id, text=f"{name}\n{text}", meta=meta))
+
+    # CLIP visual boost for image chunks when the query is photo-ish.
+    _apply_clip_boost(question, prepared, meta_by_id, dense_scored)
 
     dense_scored.sort(key=lambda item: item[1], reverse=True)
     dense_ranking = dense_scored[:k]
@@ -221,26 +302,60 @@ def _diversify_by_file(hits: list[dict], k: int) -> list[dict]:
     return primary
 
 
+def _friendly_folder(path: str) -> str:
+    """Turn /home/user/Downloads/a.pdf into 'Downloads' for non-technical answers."""
+    if not path:
+        return ""
+    parts = Path(path).parts
+    # Prefer common personal folders when present.
+    for label in ("Downloads", "Documents", "Desktop", "Pictures", "Videos", "School files"):
+        if label in parts:
+            return label
+    parent = Path(path).parent.name
+    return parent or "your files"
+
+
 def _template_file_answer(question: str, hits: list[dict], language: str) -> str:
     if not hits:
         return (
-            "I cannot tell from the verified knowledge base or indexed files."
+            "I couldn’t find a matching file. Try different words, or add more files above."
             if language != "am"
-            else "ከተረጋገጠው እውቀት ወይም ከተመዘገቡ ፋይሎች መመለስ አልቻልኩም።"
+            else "ተመሳሳይ ፋይል አላገኘሁም። ሌላ ቃል ይሞክሩ ወይም ከላይ ተጨማሪ ፋይሎች ያክሉ።"
         )
-    hints = parse_trip_query(question)
-    lines = ["Here’s what matches your files:"]
-    if hints.get("country") or hints.get("year") or hints.get("city"):
-        bits = [b for b in (hints.get("city"), hints.get("country"), hints.get("year")) if b]
-        lines.append("Looking for: " + ", ".join(str(b) for b in bits) + ".")
-    for i, hit in enumerate(hits[:5], start=1):
-        name = hit.get("name") or (hit.get("path") or "").split("/")[-1] or hit.get("entry_id") or f"Result {i}"
-        place = ", ".join(p for p in (hit.get("city"), hit.get("country")) if p) or "place unknown"
-        when = (hit.get("captured_at") or "")[:10] or "date unknown"
-        why = "; ".join((hit.get("match_reasons") or [])[:3])
-        lines.append(f"{i}. {name} — {place}; {when}. {why}")
+    n = min(5, len(hits))
     if language == "am":
-        lines[0] = "ከፋይሎችዎ የተገኘው:"
+        lines = [f"እነዚህን {n} ፋይሎች አገኘሁ፦"]
+    else:
+        lines = [f"I found {n} file{'s' if n != 1 else ''} that look relevant:"]
+    for i, hit in enumerate(hits[:5], start=1):
+        name = hit.get("name") or (hit.get("path") or "").split("/")[-1] or f"File {i}"
+        path = (hit.get("path") or "").strip()
+        folder = _friendly_folder(path)
+        kind = {
+            "image": "photo",
+            "video": "video",
+            "pdf": "PDF",
+            "docx": "document",
+            "text": "note",
+        }.get(hit.get("kind") or "", "file")
+        place = ", ".join(p for p in (hit.get("city"), hit.get("country")) if p)
+        when = (hit.get("captured_at") or "")[:10]
+        bits = [kind]
+        if place:
+            bits.append(place)
+        if when:
+            bits.append(when)
+        detail = ", ".join(bits)
+        if language == "am":
+            lines.append(f"{i}. {name} ({detail})")
+            if folder:
+                lines.append(f"   የት: {folder}" + (f" — {path}" if path else ""))
+        else:
+            lines.append(f"{i}. {name} ({detail})")
+            if folder:
+                lines.append(f"   Where: in your {folder} folder")
+    if language != "am":
+        lines.append("Use Open on a result below to view the file.")
     return "\n".join(lines)
 
 
@@ -305,6 +420,13 @@ def retrieve_verified(
     meta_by_id.update(doc_meta)
     meta_by_id.update(kb_meta)  # KB wins on id collision (none expected)
 
+    has_indexed_files = False
+    try:
+        with store.connect() as conn:
+            has_indexed_files = int(conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]) > 0
+    except Exception:
+        has_indexed_files = False
+
     fileish = bool(kind_filter) or bool(trip_hints.get("trip") or trip_hints.get("country") or trip_hints.get("year")) or any(
         term in prepared.normalized
         for term in (
@@ -313,9 +435,15 @@ def retrieve_verified(
             "video", "invoice", "receipt", "indexed", "wrote", "write",
             "my notes", "folder", "tour", "trip", "travel", "vacation", "hotel",
             "booking", "samrawit", "essay", "cv", "resume", "statement",
-            "purpose", "sop", "letter", "ፋይል", "ሰነድ", "ፎቶ", "ምስል",
+            "purpose", "sop", "letter", "shelf", "desktop", "gemini",
+            "ፋይል", "ሰነድ", "ፎቶ", "ምስል",
         )
     )
+    # Personal-file product: once anything is indexed, prefer the user's files
+    # over the curated KB unless this is clearly an emergency protocol hit.
+    if has_indexed_files and not confidence.detect_emergency(question):
+        fileish = True
+        prefer_kb = False
 
     rankings = []
     if fileish:
@@ -407,10 +535,24 @@ def retrieve_verified(
         kind_filter
         and re_search_generic_media(prepared.normalized)
     )
+    # Trip queries that name a country must have real country evidence in the index.
+    trip_missing = _missing_trip_country_evidence(trip_hints)
+    if trip_missing:
+        doc_hits = []
+        doc_best = None
+    elif trip_hints.get("country"):
+        want = str(trip_hints["country"]).lower()
+        matched = [c for c in doc_hits if (c.get("country") or "").lower() == want]
+        if matched:
+            doc_hits = matched + [c for c in doc_hits if (c.get("country") or "").lower() != want]
+            doc_best = doc_hits[0] if doc_hits else None
+
     doc_conf = float(doc_best.get("confidence") or 0) if doc_best else 0.0
     kb_conf = float(kb_best.get("confidence") or 0) if kb_best else 0.0
     if fileish:
-        if doc_best and doc_conf >= file_floor:
+        if trip_missing:
+            selected_pool = []
+        elif doc_best and doc_conf >= file_floor:
             selected_pool = doc_hits
         elif doc_best and (doc_best.get("dense_score") or 0) >= (0.42 if kind_filter else 0.55):
             # Strong semantic hit even if BM25/legacy did not land on same chunk.
@@ -433,6 +575,13 @@ def retrieve_verified(
         selected_pool,
         min_confidence=MIN_CONFIDENCE,
     )
+    if trip_missing:
+        validation = confidence.ValidationResult(
+            ok=False,
+            confidence=0.0,
+            reason="missing_trip_country",
+            abstain=True,
+        )
     stages["hybrid_count"] = len(candidates)
     stages["rerank_count"] = len(reranked)
     stages["validation"] = {

@@ -1,4 +1,4 @@
-# Local files — trip-aware personal search
+ # Local files — trip-aware personal search
 
 Index files on this computer, interpret place/time, then search.  
 Access is **all allowed** for the running user.
@@ -19,17 +19,44 @@ python3 -m local_rag serve
 
 Open http://127.0.0.1:8765
 
+### Desktop app (for another person’s PC)
+
+```bash
+# optional: put GEMINI_API_KEY in .env (see .env.example)
+python3 desktop_app.py            # window if pywebview installed, else browser
+python3 desktop_app.py --browser  # force system browser
+# or
+./scripts/run_shelf.sh
+# Windows: scripts\run_shelf.bat
+```
+
+Build a clean share zip (no your `.env` / index):
+
+```bash
+./scripts/build_share_zip.sh
+# → ~/Desktop/Shelf/ and ~/Desktop/Shelf-app.zip
+```
+
+They unzip and double-click **Run-Shelf.sh**. The app runs **on that computer** and only sees **that user’s** files.
+
 ```bash
 python3 -m local_rag index --files /path/to/a.pdf /path/to/b.jpg
 python3 -m local_rag ask "my trip info to Italy in 2019"
+python3 -m local_rag gemini-check
 ```
+
+### Gemini (default when configured)
+
+1. Copy `.env.example` → `.env`
+2. Set `GEMINI_API_KEY` from Google AI Studio  
+Answers use Gemini first when the key is set; if Gemini fails or is missing, local retrieval answers are used.
 
 ## How indexing works
 
 | Kind | What we take | What we store |
 |---|---|---|
 | Text / PDF / DOCX | Text layer | Chunks + interpreted place/time when present |
-| Photo | OCR + EXIF/GPS | Interpreted country/city/language/roles + searchable card |
+| Photo | OCR (preprocessed Tesseract) + CLIP scene tags + EXIF/GPS | Interpreted country/city/language/roles + searchable card |
 | Video | Container metadata + filename only | Same trip fields — **no** frame reading |
 
 Place interpretation: `local_rag/place.py`  
@@ -60,7 +87,8 @@ Indexing uses content hashing for duplicates, skips unchanged files, and continu
 
 - Curated Am/En QA KB: `data/kb/curated_qa.json`  
 - KB eval: `python3 -m local_rag eval`  
-- **Real-file search eval:** `python3 -m local_rag file-eval`  
+- **Release gate (file search):** `PYTHONPATH=. python3 -m local_rag file-eval` — exits non-zero if P@5 / MRR / abstain miss targets in `data/eval/file_search_questions.json`  
+- Place false-positive smoke: `PYTHONPATH=. python3 tests/test_place_false_positives.py`  
 - Cross-file links: `python3 -m local_rag relations`  
 - Embedding candidates / reranker: see `local_rag/settings.py`  
 - Audit notes: `AUDIT.md` / `PROBLEMS.md`  

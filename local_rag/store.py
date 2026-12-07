@@ -77,6 +77,7 @@ def connect() -> sqlite3.Connection:
             "enrichment_json": "TEXT",
             "device": "TEXT",
             "duration": "REAL",
+            "clip_vector": "BLOB",
         },
     )
     _ensure_columns(conn, "chunks", {"city": "TEXT", "roles": "TEXT"})
@@ -101,6 +102,43 @@ def indexed_fingerprint(path: str) -> str | None:
     return row["fingerprint"] if row else None
 
 
+def clear_all() -> dict:
+    """Wipe indexed files, chunks, and relations. Does not delete original user files."""
+    files_n = chunks_n = rel_n = 0
+    try:
+        with connect() as conn:
+            files_n = int(conn.execute("SELECT COUNT(*) FROM files").fetchone()[0])
+            chunks_n = int(conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0])
+            rel_n = int(conn.execute("SELECT COUNT(*) FROM relations").fetchone()[0])
+            conn.execute("DELETE FROM chunks")
+            conn.execute("DELETE FROM files")
+            conn.execute("DELETE FROM relations")
+            conn.execute("DELETE FROM meta WHERE key != 'model'")
+            conn.commit()
+            # Checkpoint WAL into the main file before we replace anything.
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    except sqlite3.Error:
+        # Corrupt / locked DB — remove and recreate.
+        for path in (INDEX_PATH, Path(str(INDEX_PATH) + "-wal"), Path(str(INDEX_PATH) + "-shm")):
+            if path.exists():
+                try:
+                    path.unlink()
+                except OSError:
+                    pass
+        connect().close()
+        return {
+            "cleared_files": files_n,
+            "cleared_chunks": chunks_n,
+            "cleared_relations": rel_n,
+            "recreated": True,
+        }
+    return {
+        "cleared_files": files_n,
+        "cleared_chunks": chunks_n,
+        "cleared_relations": rel_n,
+    }
+
+
 def replace_file(record: dict, chunks: list[dict]) -> None:
     with connect() as conn:
         conn.execute("DELETE FROM chunks WHERE path = ?", (record["path"],))
@@ -108,11 +146,13 @@ def replace_file(record: dict, chunks: list[dict]) -> None:
             """
             INSERT INTO files(
                 path, name, kind, fingerprint, captured_at, time_source, country, city, language, roles,
-                place_source, lat, lon, chars, ocr_used, warning, preview, content_hash, enrichment_json, device, duration
+                place_source, lat, lon, chars, ocr_used, warning, preview, content_hash, enrichment_json, device, duration,
+                clip_vector
             )
             VALUES (
                 :path, :name, :kind, :fingerprint, :captured_at, :time_source, :country, :city, :language, :roles,
-                :place_source, :lat, :lon, :chars, :ocr_used, :warning, :preview, :content_hash, :enrichment_json, :device, :duration
+                :place_source, :lat, :lon, :chars, :ocr_used, :warning, :preview, :content_hash, :enrichment_json, :device, :duration,
+                :clip_vector
             )
             ON CONFLICT(path) DO UPDATE SET
                 name=excluded.name,
@@ -134,7 +174,8 @@ def replace_file(record: dict, chunks: list[dict]) -> None:
                 content_hash=excluded.content_hash,
                 enrichment_json=excluded.enrichment_json,
                 device=excluded.device,
-                duration=excluded.duration
+                duration=excluded.duration,
+                clip_vector=excluded.clip_vector
             """,
             record,
         )

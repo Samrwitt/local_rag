@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Shelf desktop launcher — starts the local server and opens a window.
+
+Usage:
+  python3 desktop_app.py
+  python3 desktop_app.py --browser   # open system browser instead of a window
+"""
+
+from __future__ import annotations
+
+import argparse
+import socket
+import subprocess
+import sys
+import threading
+import time
+import webbrowser
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from local_rag.envload import load_dotenv
+
+load_dotenv()
+
+
+def _port_free(host: str, port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.settimeout(0.4)
+        return sock.connect_ex((host, port)) != 0
+
+
+def _wait_ready(url: str, timeout: float = 60.0) -> bool:
+    import urllib.request
+
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(url, timeout=1.5) as resp:
+                if resp.status == 200:
+                    return True
+        except Exception:
+            time.sleep(0.4)
+    return False
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Launch Shelf as a desktop app")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--browser", action="store_true", help="Use the system browser")
+    parser.add_argument("--no-window", action="store_true", help="Only start the server")
+    args = parser.parse_args()
+
+    host, port = args.host, args.port
+    url = f"http://{host}:{port}/"
+
+    own_server = False
+    proc = None
+    if _port_free(host, port):
+        own_server = True
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "local_rag", "serve", "--host", host, "--port", str(port)],
+            cwd=str(ROOT),
+        )
+        print(f"Starting Shelf on {url}")
+        if not _wait_ready(url):
+            print("Server did not become ready in time.", file=sys.stderr)
+            if proc:
+                proc.terminate()
+            return 1
+    else:
+        print(f"Using existing Shelf server at {url}")
+
+    if args.no_window:
+        if proc:
+            try:
+                proc.wait()
+            except KeyboardInterrupt:
+                proc.terminate()
+        return 0
+
+    if args.browser:
+        webbrowser.open(url)
+        print("Opened in your browser. Press Ctrl+C to stop.")
+        try:
+            if proc:
+                proc.wait()
+            else:
+                while True:
+                    time.sleep(1)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            if proc:
+                proc.terminate()
+        return 0
+
+    # Prefer a native window via pywebview when available.
+    try:
+        import webview  # type: ignore
+    except ImportError:
+        print("pywebview not installed — opening the system browser instead.")
+        print("Optional: pip install pywebview")
+        webbrowser.open(url)
+        try:
+            if proc:
+                proc.wait()
+            else:
+                while True:
+                    time.sleep(1)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            if proc:
+                proc.terminate()
+        return 0
+
+    window = webview.create_window("Shelf", url, width=1100, height=780)
+    def _on_closed():
+        if proc and own_server:
+            proc.terminate()
+
+    try:
+        window.events.closed += _on_closed
+    except Exception:
+        pass
+    webview.start()
+    if proc and own_server:
+        proc.terminate()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

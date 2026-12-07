@@ -6,6 +6,10 @@ import argparse
 import json
 from pathlib import Path
 
+from local_rag.envload import load_dotenv
+
+load_dotenv()
+
 from local_rag.answer import ask_verified, local_preview
 from local_rag.pipeline import index_folder, index_paths
 from local_rag.settings import EMBEDDING_CANDIDATES
@@ -43,6 +47,12 @@ def main():
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8765)
 
+    gem = sub.add_parser("gemini-check", help="Verify GEMINI_API_KEY without printing it")
+    desk = sub.add_parser("desktop", help="Launch the desktop app window")
+    desk.add_argument("--browser", action="store_true")
+    desk.add_argument("--host", default="127.0.0.1")
+    desk.add_argument("--port", type=int, default=8765)
+
     args = parser.parse_args()
     if args.command == "index":
         if args.files:
@@ -76,6 +86,10 @@ def main():
 
         report = run_file_eval(Path(args.path) if args.path else None)
         print(json.dumps(report, indent=2, ensure_ascii=False))
+        passes = report.get("passes") or {}
+        if passes and not all(passes.values()):
+            failed = [k for k, ok in passes.items() if not ok]
+            raise SystemExit(f"file-eval gate failed: {', '.join(failed)}")
         return
     if args.command == "relations":
         from local_rag import relations, store
@@ -104,6 +118,24 @@ def main():
         import uvicorn
 
         uvicorn.run("local_rag.server:app", host=args.host, port=args.port, reload=False)
+        return
+    if args.command == "gemini-check":
+        from local_rag.gemini import verify_gemini
+
+        report = verify_gemini()
+        # Never print the API key — only ok/model/error.
+        safe = {k: v for k, v in report.items() if k != "key"}
+        print(json.dumps(safe, indent=2))
+        raise SystemExit(0 if report.get("ok") else 1)
+    if args.command == "desktop":
+        from desktop_app import main as desktop_main
+        import sys
+
+        sys.argv = ["desktop_app.py"]
+        if args.browser:
+            sys.argv.append("--browser")
+        sys.argv.extend(["--host", args.host, "--port", str(args.port)])
+        raise SystemExit(desktop_main())
 
 
 if __name__ == "__main__":

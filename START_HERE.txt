@@ -1,0 +1,47 @@
+Shelf — how to open it
+
+========================================
+WINDOWS (easiest)
+========================================
+1. Unzip Shelf-app.zip (you get a folder named Shelf).
+2. Double-click:  Run-Shelf.bat
+   (or scripts\run_shelf.bat — same thing)
+3. First run needs internet and can take several minutes.
+   It creates .venv and installs packages automatically.
+4. A browser window opens with Shelf.
+
+In the app:
+  - Step 1: Add files (pick Place → folder → file)
+  - Step 2: Ask anything
+  - If Add is locked, click "Stop indexing"
+  - Prefer adding one file; whole-folder add is limited to ~80 files
+
+If it says Python was not found:
+  - Install Python 3 from https://www.python.org/downloads/
+  - CHECK: "Add python.exe to PATH"
+  - Open a NEW window and run Run-Shelf.bat again
+
+Optional AI: edit .env and set GEMINI_API_KEY=...
+Search works without that.
+
+If it fails: send data\shelf-launch.log
+
+========================================
+LINUX / macOS
+========================================
+Use Terminal (double-click .sh often fails):
+
+  cd ~/Desktop/Shelf
+  chmod +x Run-Shelf.sh scripts/run_shelf.sh
+  ./Run-Shelf.sh
+
+If Python is missing (Ubuntu/Debian):
+
+  sudo apt update
+  sudo apt install -y python3 python3-venv python3-pip
+
+Optional OCR:
+
+  sudo apt install -y tesseract-ocr
+
+If it fails: send data/shelf-launch.log

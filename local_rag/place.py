@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from local_rag.evidence import attribute, pack_attributes
 
@@ -175,12 +176,36 @@ VENUE_PATTERNS = [
 ]
 
 ROLE_PATTERNS = [
+    # Weak lexical hints — still need strong evidence before assigning.
     (r"\b(invoice|receipt|vat\s*no|total\s*(due|amount)|gross\s*amount)\b", "receipt"),
     (r"\b(booking|reservation|confirmation\s*number|itinerary|boarding\s*pass)\b", "booking"),
     (r"\b(check[- ]?in|check[- ]?out|room\s*rate|hotel\s*(bill|folio|invoice))\b", "hotel"),
     # Avoid "journal" — academic papers match it constantly.
     (r"\b(travel\s*diary|trip\s*(memo|note|journal)|vacation\s*journal)\b", "memo"),
 ]
+
+# Strong evidence required when the role word only appears in body text.
+RECEIPT_STRONG = re.compile(
+    r"\b(invoice|vat\s*(no|number)|total\s*(due|amount)|gross\s*amount|"
+    r"amount\s*due|subtotal)\b",
+    re.I,
+)
+# Money alone is too weak (pricing tables / gateway comparisons).
+RECEIPT_MONEY = re.compile(r"(\$\s?\d|\d+[.,]\d{2}\s*(eur|usd|etb|gbp))", re.I)
+BOOKING_STRONG = re.compile(
+    r"\b(confirmation\s*(no|number|#)|booking\s*(ref|id|number)|"
+    r"itinerary|boarding\s*pass|reservation\s*(id|number|code))\b",
+    re.I,
+)
+BUSINESS_DOC = re.compile(
+    r"\b(comparison|proposal|gateway|vendor|pricing|api\b|benchmark|rfq)\b",
+    re.I,
+)
+MEMO_STRONG = re.compile(
+    r"\b(travel\s*diary|trip\s*(memo|note|journal)|vacation\s*journal|"
+    r"dear\s+diary|day\s+\d+\s*:)\b",
+    re.I,
+)
 
 # Bibliography / paper locations are not trip evidence.
 CITATION_NEAR = re.compile(
@@ -189,9 +214,37 @@ CITATION_NEAR = re.compile(
     re.I,
 )
 
+# "my trip to Italy" in docs/README examples is not a real trip signal.
+EXAMPLE_NEAR = re.compile(
+    r"\b(example|e\.g\.|eg\.|for example|query like|such as|sample|"
+    r"try [“\"]|product rules|how indexing|gemimi_api|gemini_api)\b",
+    re.I,
+)
+
 TRAVEL_NEAR = re.compile(
     r"\b(trip|travel|vacation|holiday|hotel|hostel|airport|flight|passport|"
     r"itinerary|booking|check[- ]?in|souvenir|tour|visited|visiting)\b",
+    re.I,
+)
+
+META_FILENAMES = {
+    "readme",
+    "readme.md",
+    "readme.txt",
+    "problems.md",
+    "audit.md",
+    "requirements.txt",
+    "start_here.txt",
+    "license",
+    "license.txt",
+    "license.md",
+    "changelog.md",
+    "contributing.md",
+}
+
+PROJECT_DOC_HINTS = re.compile(
+    r"\b(local_rag|sentence-transformers|index\.sqlite|GEMINI_API_KEY|"
+    r"how indexing works|desktop_app\.py|fastapi|uvicorn)\b",
     re.I,
 )
 
@@ -223,6 +276,16 @@ def _searchable(text: str) -> str:
     return re.sub(r"[_\-.]+", " ", (text or "").lower())
 
 
+def _is_project_meta(path_name: str, text: str) -> bool:
+    """README / engineering docs must not become fake trip records."""
+    stem = Path(path_name).name.lower()
+    if stem in META_FILENAMES or stem.startswith("readme"):
+        return True
+    if PROJECT_DOC_HINTS.search(text or ""):
+        return True
+    return False
+
+
 def interpret_place(
     text: str,
     *,
@@ -234,6 +297,7 @@ def interpret_place(
     path_lower = _searchable(path_name)
     body = text or ""
     lower = _searchable(body)
+    meta_doc = _is_project_meta(path_name, body)
     # Prefer path + body, but score path cues separately so filenames win.
     blob_lower = f"{path_lower}\n{lower}".strip()
 
@@ -241,7 +305,10 @@ def interpret_place(
         info.country = gps_country
         info.place_source = "gps"
 
-    city = _find_city(path_lower, prefer_path=True) or _find_trusted_city(lower, path_lower)
+    # Path cues are trusted. Body cues are ignored for project meta docs.
+    city = _find_city(path_lower, prefer_path=True)
+    if not city and not meta_doc:
+        city = _find_trusted_city(lower, path_lower)
     if city:
         info.city = _pretty_city(city)
         mapped = CITY_COUNTRY.get(city)
@@ -252,33 +319,55 @@ def interpret_place(
             info.place_source = "both" if info.place_source == "gps" else info.place_source
 
     if not info.country:
-        country = _find_country(path_lower) or _find_trusted_country(lower)
+        country = _find_country(path_lower)
+        if not country and not meta_doc:
+            country = _find_trusted_country(lower)
         if country:
             info.country = country
             info.place_source = info.place_source or ("path" if _find_country(path_lower) else "text")
 
-    info.streets = _find_streets(body)
-    for pattern, label in VENUE_PATTERNS:
-        if re.search(pattern, blob_lower, re.I):
-            # Skip lone hotel/transit hits that only appear in citations.
-            if label in {"hotel", "transit"} and _mostly_citation(lower) and label not in path_lower:
-                continue
-            if label not in info.venues:
-                info.venues.append(label)
-
-    for pattern, role in ROLE_PATTERNS:
-        if re.search(pattern, blob_lower, re.I) and role not in info.roles:
-            if role in {"hotel", "memo"} and _mostly_citation(lower) and role not in path_lower:
-                continue
-            # Bare "hotel" in long papers is weak; need travel/path support.
-            if role == "hotel" and "hotel" not in path_lower and not TRAVEL_NEAR.search(lower):
-                if not re.search(r"\b(check[- ]?in|check[- ]?out|room\s*rate|hotel\s*(bill|folio|invoice))\b", lower):
+    if not meta_doc:
+        info.streets = _find_streets(body)
+        for pattern, label in VENUE_PATTERNS:
+            if re.search(pattern, blob_lower, re.I):
+                # Skip lone hotel/transit hits that only appear in citations.
+                if label in {"hotel", "transit"} and _mostly_citation(lower) and label not in path_lower:
                     continue
-            info.roles.append(role)
+                if label not in info.venues:
+                    info.venues.append(label)
 
-    if re.search(r"\b(trip|travel|vacation|holiday)\b", path_lower) and "memo" not in info.roles:
+        for pattern, role in ROLE_PATTERNS:
+            if re.search(pattern, blob_lower, re.I) and role not in info.roles:
+                if role in {"hotel", "memo"} and _mostly_citation(lower) and role not in path_lower:
+                    continue
+                # Bare "hotel" in long papers is weak; need travel/path support.
+                if role == "hotel" and "hotel" not in path_lower and not TRAVEL_NEAR.search(lower):
+                    if not re.search(
+                        r"\b(check[- ]?in|check[- ]?out|room\s*rate|hotel\s*(bill|folio|invoice))\b",
+                        lower,
+                    ):
+                        continue
+                # Body-only receipt/booking needs strong evidence (not README tables).
+                in_path = role in path_lower or (
+                    role == "receipt" and ("invoice" in path_lower or "receipt" in path_lower)
+                ) or (role == "booking" and "booking" in path_lower)
+                if role == "receipt" and not in_path:
+                    if BUSINESS_DOC.search(path_lower) or BUSINESS_DOC.search(body[:800]):
+                        continue
+                    if not (RECEIPT_STRONG.search(body) and RECEIPT_MONEY.search(body)):
+                        continue
+                if role == "booking" and not in_path and not BOOKING_STRONG.search(body):
+                    continue
+                if role == "memo" and not in_path and not MEMO_STRONG.search(body):
+                    continue
+                info.roles.append(role)
+
+    # Path "travel_deal" is not a diary; require trip/vacation/holiday or memo cues.
+    if re.search(r"\b(trip|vacation|holiday|diary|journal)\b", path_lower) and "memo" not in info.roles:
         info.roles.append("memo")
     if "receipt" in path_lower and "receipt" not in info.roles:
+        info.roles.append("receipt")
+    if "invoice" in path_lower and "receipt" not in info.roles:
         info.roles.append("receipt")
     if "booking" in path_lower and "booking" not in info.roles:
         info.roles.append("booking")
@@ -294,7 +383,17 @@ def interpret_place(
             info.language = None
             info.place_source = "gps" if gps_country else None
 
-    info.language = _guess_language(lower, info.country)
+    # Meta docs: never invent place/roles from prose examples.
+    if meta_doc and info.place_source == "text":
+        info.country = gps_country
+        info.city = None
+        info.venues = []
+        info.roles = [r for r in info.roles if r in path_lower]
+        info.streets = []
+        info.language = None
+        info.place_source = "gps" if gps_country else None
+
+    info.language = None if meta_doc else _guess_language(lower, info.country)
     info.summary_lines = _summary(info)
     info.enrichment = _enrichment_bundle(info, path_name=path_name, gps_country=gps_country)
     return info
@@ -438,7 +537,7 @@ def _find_trusted_city(lower: str, path_lower: str) -> str | None:
             continue
         for match in re.finditer(rf"\b{re.escape(city)}\b", lower):
             window = lower[max(0, match.start() - 80) : match.end() + 80]
-            if CITATION_NEAR.search(window):
+            if CITATION_NEAR.search(window) or EXAMPLE_NEAR.search(window):
                 continue
             if city in AMBIGUOUS_CITIES and not TRAVEL_NEAR.search(window):
                 continue
@@ -467,7 +566,7 @@ def _find_trusted_country(lower: str) -> str | None:
     for alias, country in sorted(COUNTRY_ALIASES.items(), key=lambda item: len(item[0]), reverse=True):
         for match in re.finditer(rf"\b{re.escape(alias)}\b", lower):
             window = lower[max(0, match.start() - 80) : match.end() + 80]
-            if CITATION_NEAR.search(window):
+            if CITATION_NEAR.search(window) or EXAMPLE_NEAR.search(window):
                 continue
             if has_travel or _city_for_country(lower, country):
                 return country

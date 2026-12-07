@@ -72,3 +72,9 @@ def embed_texts(texts: list[str], batch_size: int = 8) -> np.ndarray:
 
 def embed_query(text: str) -> np.ndarray:
     return embed_texts([text])[0]
+
+
+def warm() -> None:
+    """Load the MiniLM weights once so the first user query is not cold."""
+    _load()
+    embed_texts(["warm-up"])

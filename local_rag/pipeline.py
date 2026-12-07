@@ -14,10 +14,95 @@ from local_rag.extract import extract, kind_for
 from local_rag.settings import MODEL_ID
 from local_rag import store
 
-SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", ".cache"}
-EXTRACTOR_REV = "10"
+SKIP_DIRS = {
+    ".git",
+    "node_modules",
+    "__pycache__",
+    ".venv",
+    "venv",
+    ".cache",
+    "local_rag",
+    "Shelf-app",
+    "Shelf",
+}
+EXTRACTOR_REV = "13"
 MAX_FILE_BYTES = 80 * 1024 * 1024
 MAX_CHUNKS = 40
+
+# Engineering / packaging files — never personal search corpus.
+SKIP_FILENAMES = {
+    "readme",
+    "readme.md",
+    "readme.txt",
+    "problems.md",
+    "audit.md",
+    "requirements.txt",
+    "start_here.txt",
+    "license",
+    "license.txt",
+    "license.md",
+    "changelog.md",
+    "contributing.md",
+    "pyproject.toml",
+    "setup.py",
+    "setup.cfg",
+    "makefile",
+    "dockerfile",
+    "package.json",
+    "package-lock.json",
+    "desktop_app.py",
+    "run-shelf",
+    "shelf-start",
+}
+
+SKIP_NAME_PREFIXES = ("readme",)
+SKIP_SUFFIXES = {".pyc", ".log", ".egg-info"}
+
+
+def _is_shelf_tree(path: Path) -> bool:
+    """True when path lives inside a Shelf / local_rag install tree."""
+    try:
+        parts = {p.lower() for p in path.resolve().parts}
+    except OSError:
+        parts = {p.lower() for p in path.parts}
+    if "local_rag" in parts:
+        return True
+    for parent in [path.parent, *path.parents]:
+        try:
+            if (parent / "desktop_app.py").exists() and (
+                (parent / "local_rag").is_dir() or (parent / "Run-Shelf").exists()
+            ):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def should_skip_index(path: Path, *, explicit: bool = False) -> bool:
+    """Skip project/meta files so they never become fake trip evidence.
+
+    explicit=True: user picked the file — still skip known meta names and
+    anything inside the Shelf install tree.
+    """
+    name = path.name.lower()
+    if name in SKIP_FILENAMES or any(name.startswith(p) for p in SKIP_NAME_PREFIXES):
+        return True
+    if path.suffix.lower() in SKIP_SUFFIXES:
+        return True
+    if name.endswith(".py") and _is_shelf_tree(path):
+        return True
+    if _is_shelf_tree(path):
+        # Allow personal media that happens to sit next to the app only when
+        # the user explicitly selects a non-meta file outside package dirs.
+        if not explicit:
+            return True
+        try:
+            resolved = path.resolve()
+            if any(part == "local_rag" for part in resolved.parts):
+                return True
+        except OSError:
+            return True
+    return False
 
 
 def crawl(root: Path, max_files: int = 400) -> list[Path]:
@@ -25,11 +110,17 @@ def crawl(root: Path, max_files: int = 400) -> list[Path]:
     root = root.resolve()
     found = []
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [name for name in dirnames if not name.startswith(".") and name not in SKIP_DIRS]
+        dirnames[:] = [
+            name
+            for name in dirnames
+            if not name.startswith(".") and name not in SKIP_DIRS
+        ]
         for name in sorted(filenames):
             if name.startswith("."):
                 continue
             path = Path(dirpath) / name
+            if should_skip_index(path, explicit=False):
+                continue
             if kind_for(path) is None:
                 continue
             try:
@@ -70,12 +161,15 @@ def fingerprint(path: Path) -> str:
     return f"{stat.st_size}:{stat.st_mtime_ns}:{MODEL_ID}:{EXTRACTOR_REV}:{ch[:16]}"
 
 
-def index_paths(paths: list[Path | str], on_event=None) -> dict:
+def index_paths(paths: list[Path | str], on_event=None, should_cancel=None) -> dict:
     """Index an explicit selection of files. Additive: other indexed files stay."""
 
     def emit(message: str):
         if on_event:
             on_event(message)
+
+    def cancelled() -> bool:
+        return bool(should_cancel and should_cancel())
 
     resolved = []
     for raw in paths:
@@ -89,6 +183,9 @@ def index_paths(paths: list[Path | str], on_event=None) -> dict:
             continue
         if not path.exists():
             emit(f"Missing: {path}")
+            continue
+        if should_skip_index(path, explicit=True):
+            emit(f"Skipped project/meta file: {path.name}")
             continue
         if kind_for(path) is None:
             emit(f"Unsupported type: {path.name}")
@@ -106,6 +203,9 @@ def index_paths(paths: list[Path | str], on_event=None) -> dict:
     emit(f"Selected {len(resolved)} files to index")
     indexed = skipped = failed = 0
     for path in resolved:
+        if cancelled():
+            emit(f"Stopped early. Indexed {indexed}, unchanged {skipped}, failed {failed}.")
+            break
         fp = fingerprint(path)
         if store.indexed_fingerprint(str(path)) == fp:
             skipped += 1
@@ -117,17 +217,29 @@ def index_paths(paths: list[Path | str], on_event=None) -> dict:
         except Exception as exc:
             failed += 1
             emit(f"Failed {path.name}: {exc}")
-    emit(f"Done. Indexed {indexed}, unchanged {skipped}, failed {failed}.")
+    else:
+        emit(f"Done. Indexed {indexed}, unchanged {skipped}, failed {failed}.")
+    if indexed or failed:
+        from local_rag.vector_index import invalidate
+
+        invalidate()
     return {
         "mode": "selected",
         "found": len(resolved),
         "indexed": indexed,
         "unchanged": skipped,
         "failed": failed,
+        "cancelled": cancelled(),
     }
 
 
-def index_folder(root: Path | str, max_files: int = 400, on_event=None, purge_missing: bool = False) -> dict:
+def index_folder(
+    root: Path | str,
+    max_files: int = 400,
+    on_event=None,
+    purge_missing: bool = False,
+    should_cancel=None,
+) -> dict:
     """Crawl a folder. Access is treated as allowed for the running user.
 
     Later this becomes the auto-crawl of all authorized files. Today it is
@@ -140,6 +252,9 @@ def index_folder(root: Path | str, max_files: int = 400, on_event=None, purge_mi
     def emit(message: str):
         if on_event:
             on_event(message)
+
+    def cancelled() -> bool:
+        return bool(should_cancel and should_cancel())
 
     files = crawl(root, max_files=max_files)
     emit(f"Found {len(files)} supported files under {root}")
@@ -162,6 +277,9 @@ def index_folder(root: Path | str, max_files: int = 400, on_event=None, purge_mi
 
     indexed = skipped = failed = 0
     for path in files:
+        if cancelled():
+            emit(f"Stopped early. Indexed {indexed}, unchanged {skipped}, failed {failed}.")
+            break
         fp = fingerprint(path)
         if store.indexed_fingerprint(str(path)) == fp:
             skipped += 1
@@ -173,7 +291,12 @@ def index_folder(root: Path | str, max_files: int = 400, on_event=None, purge_mi
         except Exception as exc:
             failed += 1
             emit(f"Failed {path.name}: {exc}")
-    emit(f"Done. Indexed {indexed}, unchanged {skipped}, failed {failed}.")
+    else:
+        emit(f"Done. Indexed {indexed}, unchanged {skipped}, failed {failed}.")
+    if indexed or failed:
+        from local_rag.vector_index import invalidate
+
+        invalidate()
     return {
         "mode": "folder",
         "found": len(files),
@@ -181,6 +304,7 @@ def index_folder(root: Path | str, max_files: int = 400, on_event=None, purge_mi
         "unchanged": skipped,
         "failed": failed,
         "root": str(root),
+        "cancelled": cancelled(),
     }
 
 
@@ -243,6 +367,16 @@ def _index_one(path: Path, fp: str) -> None:
         if dupes:
             warnings.append(f"duplicate content also at {Path(dupes[0]).name}")
     preview_source = extracted.interpreted or body or card
+    clip_blob = None
+    if extracted.kind == "image":
+        try:
+            from local_rag.vision import clip_image_embedding
+
+            clip_vec = clip_image_embedding(path)
+            if clip_vec is not None:
+                clip_blob = np.asarray(clip_vec, dtype=np.float32).tobytes()
+        except Exception as exc:
+            warnings.append(f"CLIP embed skipped: {exc}")
     store.replace_file(
         {
             "path": str(path),
@@ -266,6 +400,7 @@ def _index_one(path: Path, fp: str) -> None:
             "enrichment_json": json.dumps(extracted.enrichment or {}, ensure_ascii=False),
             "device": extracted.device,
             "duration": extracted.duration,
+            "clip_vector": clip_blob,
         },
         chunk_rows,
     )

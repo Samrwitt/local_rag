@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Shelf
+Comment=Search your local files in plain language
+Exec=bash -c 'cd "$(dirname "%k")/.." && ./scripts/run_shelf.sh'
+Path=
+Icon=folder
+Terminal=false
+Categories=Utility;Office;
+StartupNotify=true

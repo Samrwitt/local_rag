@@ -28,11 +28,14 @@ def score_candidate(candidate: dict, query_lang: str) -> float:
     if candidate.get("source_type") == "document":
         dense = max(0.0, float(candidate.get("dense_score") or 0.0))
         legacy = float(candidate.get("legacy_score") or 0.0)
-        bm25 = min(1.0, float(candidate.get("bm25_score") or 0.0) / 20.0)
+        bm25_raw = float(candidate.get("bm25_score") or 0.0)
+        bm25 = min(1.0, bm25_raw / 6.0)
         name_overlap = float(candidate.get("name_overlap") or 0.0)
-        conf = 0.55 * dense + 0.35 * min(1.0, legacy) + 0.10 * bm25
+        conf = 0.45 * dense + 0.25 * min(1.0, legacy) + 0.30 * bm25
         if name_overlap >= 0.5:
             conf = max(conf, 0.42 + 0.4 * name_overlap)
+        if bm25_raw >= 2.5 and dense >= 0.15:
+            conf = max(conf, 0.42)
         if candidate.get("rerank_score") is not None:
             conf = 0.7 * conf + 0.3 * (1 / (1 + pow(2.718281828, -float(candidate["rerank_score"]))))
         return max(0.0, min(1.0, conf))

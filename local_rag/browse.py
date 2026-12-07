@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from local_rag.extract import kind_for
+from local_rag.pipeline import should_skip_index
 
 SKIP_DIR_NAMES = {
     ".git",
@@ -18,6 +19,9 @@ SKIP_DIR_NAMES = {
     ".npm",
     ".cargo",
     "snap",
+    "local_rag",
+    "Shelf-app",
+    "Shelf",
 }
 
 
@@ -83,6 +87,8 @@ def list_dir(path: str | None = None) -> dict:
             folders.append({"name": name, "path": str(entry)})
             continue
         if not entry.is_file():
+            continue
+        if should_skip_index(entry, explicit=False):
             continue
         kind = kind_for(entry)
         if kind is None:

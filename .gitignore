@@ -6,3 +6,10 @@ data/
 corpus/
 *.sqlite
 .DS_Store
+.env
+.env.*
+!.env.example
+dist/
+build/
+*.spec
+Shelf.app/

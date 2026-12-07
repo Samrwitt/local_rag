@@ -11,6 +11,9 @@ KB_PATH = DATA_DIR / "kb" / "curated_qa.json"
 EVAL_PATH = DATA_DIR / "eval" / "sample_questions.json"
 SYNONYM_PATH = DATA_DIR / "kb" / "synonyms.json"
 
+# Optional Gemini (loaded from process env / .env by envload)
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
+
 # Document index was built with the English MiniLM snapshot cached on this machine.
 # Keep it as the active encoder until a reindex with a new model is completed.
 ACTIVE_MODEL_ID = os.environ.get(

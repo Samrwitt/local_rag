@@ -462,7 +462,11 @@ def _extract_image(path: Path) -> Extracted:
     if captured is None:
         captured, source = _time_from_mtime(path)
 
+    from local_rag.vision import clip_scene_tags, run_ocr, scene_text_block
+
     ocr_path = path
+    clip_path = path
+    cleanup: Path | None = None
     if path.suffix.lower() in {".heic", ".heif"}:
         image, heic_note = _open_image(path)
         if heic_note:
@@ -481,23 +485,31 @@ def _extract_image(path: Path) -> Extracted:
         with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as tmp:
             image.convert("RGB").save(tmp.name, format="JPEG", quality=90)
             ocr_path = Path(tmp.name)
-        try:
-            text, ocr_warning = _tesseract(ocr_path)
-        finally:
-            ocr_path.unlink(missing_ok=True)
-    else:
-        text, ocr_warning = _tesseract(path)
+            clip_path = ocr_path
+            cleanup = ocr_path
+    try:
+        text, ocr_warning = run_ocr(ocr_path)
+        ocr_used = False
+        kept = _usable_ocr(text) if text else None
+        if ocr_warning:
+            warnings.append(ocr_warning)
+        elif not kept:
+            warnings.append("OCR discarded: not enough readable words")
+            text = ""
+        else:
+            text = kept
+            ocr_used = True
 
-    ocr_used = False
-    kept = _usable_ocr(text) if text else None
-    if ocr_warning:
-        warnings.append(ocr_warning)
-    elif not kept:
-        warnings.append("OCR discarded: not enough readable words")
-        text = ""
-    else:
-        text = kept
-        ocr_used = True
+        # CLIP scene tags fill the gap when a photo has little/no OCR text.
+        scene_tags = clip_scene_tags(clip_path)
+        scene_block = scene_text_block(scene_tags)
+        if scene_block:
+            text = f"{text}\n{scene_block}".strip() if text else scene_block
+            warnings.append("CLIP scene tags added")
+    finally:
+        if cleanup is not None:
+            cleanup.unlink(missing_ok=True)
+
     return Extracted(
         kind="image",
         text=text,
