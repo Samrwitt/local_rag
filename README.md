@@ -63,12 +63,37 @@ Place interpretation: `local_rag/place.py`
 Video extract: metadata-only path in `local_rag/extract.py`  
 Selected vs folder crawl: `local_rag/pipeline.py`
 
+## Architecture (v1 modular)
+
+Local-first pipeline (SQLite + FTS5; no Qdrant yet):
+
+```
+UI/API → query router → retrieval → store
+         indexing → crawl → processing → embedding → store
+         optional LLM polish only (never required)
+```
+
+| Package | Role |
+|---|---|
+| `crawl/` | Recursive discovery, exclusions (`data/config/crawl.json`), permission soft-fail |
+| `processing/` | Per-kind pipelines → `FileRecord` (extracted vs inferred enrichment) |
+| `embedding/` | MiniLM text + optional CLIP |
+| `store/` | SQLite files/chunks/FTS5/vectors/jobs |
+| `retrieval/` | Filename, FTS keyword, dense, metadata, RRF, rerank |
+| `router/` | file lookup / semantic / trip / metadata / calc / LLM-reason |
+| `indexing/` | Incremental new/modified/moved/deleted + jobs queue |
+| `llm/` | Optional Gemini / OpenAI-compatible polish |
+| `ops/` | Caps, `EXTRACTOR_REV`, folder limits |
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for principles and non-goals.
+
 ## Retrieval (no generative LLM required)
 
 ```
 question
+  → router
   → preprocess
-  → dense + BM25
+  → dense + BM25 + FTS5
   → RRF hybrid
   → optional rerank
   → confidence / abstain

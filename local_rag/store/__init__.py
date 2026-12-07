@@ -1,0 +1,47 @@
+"""Durable local store (SQLite + FTS5 + jobs). Vector backends can plug in later."""
+
+from local_rag.store.sqlite_store import (
+    clear_all,
+    connect,
+    delete_missing,
+    enqueue_job,
+    files_by_content_hash,
+    fts_search,
+    indexed_fingerprint,
+    list_files,
+    list_jobs,
+    mark_file_status,
+    move_file_path,
+    next_job,
+    relation_count,
+    relations_for,
+    replace_file,
+    replace_relations,
+    search,
+    update_job,
+    upsert,
+)
+from local_rag.store.sqlite_store import INDEX_PATH  # noqa: F401
+
+__all__ = [
+    "INDEX_PATH",
+    "clear_all",
+    "connect",
+    "delete_missing",
+    "enqueue_job",
+    "files_by_content_hash",
+    "fts_search",
+    "indexed_fingerprint",
+    "list_files",
+    "list_jobs",
+    "mark_file_status",
+    "move_file_path",
+    "next_job",
+    "relation_count",
+    "relations_for",
+    "replace_file",
+    "replace_relations",
+    "search",
+    "update_job",
+    "upsert",
+]

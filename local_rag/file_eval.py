@@ -1,4 +1,4 @@
-"""Real-file search evaluation (Precision@k, MRR) against the local index."""
+"""Real-file search evaluation (Precision@k, MRR, latency, path traceability)."""
 
 from __future__ import annotations
 
@@ -18,6 +18,14 @@ def _name_match(hit: dict, substrings: list[str]) -> bool:
     return any(s.lower() in name_l for s in substrings)
 
 
+def _has_path_trace(hit: dict) -> bool:
+    """Source must expose a real filesystem path for document hits."""
+    path = hit.get("path") or ""
+    if hit.get("source_type") == "kb":
+        return True
+    return bool(path) and ("/" in path or "\\" in path)
+
+
 def run_file_eval(path: Path | None = None) -> dict:
     data = json.loads((path or DEFAULT_PATH).read_text(encoding="utf-8"))
     items = data.get("items") or []
@@ -27,6 +35,8 @@ def run_file_eval(path: Path | None = None) -> dict:
     abstain_ok = 0
     abstain_total = 0
     latencies = []
+    trace_ok = 0
+    trace_total = 0
 
     for item in items:
         t0 = time.perf_counter()
@@ -43,6 +53,12 @@ def run_file_eval(path: Path | None = None) -> dict:
         top5 = sources[:5]
         expected = item.get("expected_name_substrings") or []
         kinds = set(item.get("expected_kinds") or [])
+
+        # Path / source traceability: every returned document source must carry a path.
+        for hit in top5:
+            trace_total += 1
+            if _has_path_trace(hit):
+                trace_ok += 1
 
         if item.get("ood"):
             abstain_total += 1
@@ -62,6 +78,7 @@ def run_file_eval(path: Path | None = None) -> dict:
                     "n_sources": len(sources),
                     "top": [s.get("name") for s in top5],
                     "latency_s": latencies[-1],
+                    "router_intent": (result.get("stages") or {}).get("router", {}).get("intent"),
                 }
             )
             continue
@@ -103,6 +120,7 @@ def run_file_eval(path: Path | None = None) -> dict:
                 "top": [
                     {
                         "name": s.get("name"),
+                        "path": s.get("path"),
                         "kind": s.get("kind"),
                         "country": s.get("country"),
                         "reasons": s.get("match_reasons"),
@@ -111,6 +129,8 @@ def run_file_eval(path: Path | None = None) -> dict:
                 ],
                 "answer_preview": (result.get("answer") or "")[:220],
                 "latency_s": latencies[-1],
+                "router_intent": (result.get("stages") or {}).get("router", {}).get("intent"),
+                "path_traceable": all(_has_path_trace(s) for s in top5) if top5 else True,
             }
         )
 
@@ -121,16 +141,25 @@ def run_file_eval(path: Path | None = None) -> dict:
         "abstain_accuracy": (abstain_ok / abstain_total) if abstain_total else None,
         "avg_latency_s": (sum(latencies) / len(latencies)) if latencies else None,
         "p95_latency_s": sorted(latencies)[int(0.95 * (len(latencies) - 1))] if latencies else None,
+        "path_traceability": (trace_ok / trace_total) if trace_total else 1.0,
     }
     targets = data.get("targets") or {}
+    # Latency targets are upper bounds; quality metrics are lower bounds.
+    upper_bound_keys = {"avg_latency_s", "p95_latency_s", "max_latency_s"}
+
+    def _passes(key: str) -> bool:
+        value = metrics.get(key)
+        if value is None or key not in targets:
+            return False
+        threshold = targets[key]
+        if key in upper_bound_keys:
+            return value <= threshold
+        return value >= threshold
+
     return {
         "metrics": metrics,
         "targets": targets,
-        "passes": {
-            key: metrics.get(key) is not None and metrics[key] >= targets[key]
-            for key in targets
-            if key in metrics
-        },
+        "passes": {key: _passes(key) for key in targets if key in metrics},
         "note": data.get("note"),
         "details": details,
     }

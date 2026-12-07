@@ -128,8 +128,14 @@ def _doc_candidates(
     prepared,
     k: int,
     trip_hints: dict | None = None,
-) -> tuple[list[tuple[str, float]], list[tuple[str, float]], list[tuple[str, float]], dict[str, dict]]:
-    """Dense + lexical + legacy hybrid over indexed document chunks."""
+) -> tuple[
+    list[tuple[str, float]],
+    list[tuple[str, float]],
+    list[tuple[str, float]],
+    list[tuple[str, float]],
+    dict[str, dict],
+]:
+    """Dense + lexical + FTS5 + legacy hybrid over indexed document chunks."""
     from local_rag.embedder import embed_query
     from local_rag.vector_index import get_index
 
@@ -137,12 +143,13 @@ def _doc_candidates(
     dense_ranking: list[tuple[str, float]] = []
     lexical_ranking: list[tuple[str, float]] = []
     legacy_ranking: list[tuple[str, float]] = []
+    fts_ranking: list[tuple[str, float]] = []
     hints = trip_hints or {}
 
     index = get_index()
     rows = index.rows
     if not rows:
-        return dense_ranking, lexical_ranking, legacy_ranking, meta_by_id
+        return dense_ranking, lexical_ranking, legacy_ranking, fts_ranking, meta_by_id
 
     qvec = embed_query(prepared.normalized or question).astype(np.float32)
     query_terms = {
@@ -236,7 +243,13 @@ def _doc_candidates(
         if not any(doc_id == item[0] for item in legacy_ranking):
             legacy_ranking.append((doc_id, float(score)))
 
-    return dense_ranking, lexical_ranking, legacy_ranking, meta_by_id
+    # FTS5 keyword search over chunk text + filename.
+    for hit in store.fts_search(question, k=k):
+        for doc_id in path_to_ids.get(hit["path"], [])[:1]:
+            fts_ranking.append((doc_id, float(hit["score"])))
+            meta_by_id[doc_id]["fts_score"] = float(hit["score"])
+
+    return dense_ranking, lexical_ranking, legacy_ranking, fts_ranking, meta_by_id
 
 
 def _kb_candidates(prepared, k: int) -> tuple[list[tuple[str, float]], list[tuple[str, float]], dict[str, dict]]:
@@ -389,6 +402,12 @@ def retrieve_verified(
     if city:
         trip_hints["city"] = city
 
+    from local_rag.router import route as route_query
+
+    routed = route_query(
+        resolved["resolved_question"],
+        previous_intent=session.previous_intent or resolved.get("previous_intent"),
+    )
     stages = {
         "preprocess": {
             "language": prepared.language,
@@ -399,10 +418,83 @@ def retrieve_verified(
             "trip_hints": trip_hints,
         },
         "conversation": resolved,
+        "router": {
+            "intent": routed.intent,
+            "filters": routed.filters,
+            "use_retrieval": routed.use_retrieval,
+            "use_llm": routed.use_llm,
+            "needs_access": routed.needs_access,
+            "access_kind": routed.access_kind,
+        },
     }
 
+    if not routed.use_retrieval:
+        if routed.intent == "file_rename":
+            from local_rag.file_actions import handle_rename_query
+
+            action = handle_rename_query(resolved["resolved_question"], session_id=session.session_id)
+            conversation.remember(
+                session,
+                intent="file_rename",
+                category="file_action",
+                entry_id=None,
+                language=prepared.language,
+                question=question,
+                answer_preview=action.get("answer") or "",
+            )
+            return {
+                "question": question,
+                "resolved_question": resolved["resolved_question"],
+                "answer": action.get("answer") or "",
+                "sources": action.get("sources") or [],
+                "abstained": bool(action.get("abstained")),
+                "confidence": 1.0 if action.get("needs_confirm") or action.get("rename_result") else 0.0,
+                "language": prepared.language,
+                "intent": action.get("intent") or "file_rename",
+                "needs_access": bool(action.get("needs_access")),
+                "access_kind": action.get("access_kind"),
+                "needs_confirm": bool(action.get("needs_confirm")),
+                "rename_plan": action.get("rename_plan") or [],
+                "rename_result": action.get("rename_result"),
+                "session_id": session.session_id,
+                "llm_used": False,
+                "stages": stages,
+            }
+        conversation.remember(
+            session,
+            intent=routed.intent,
+            category="file_action" if routed.needs_access else None,
+            entry_id=None,
+            language=prepared.language,
+            question=question,
+            answer_preview=routed.message or "",
+        )
+        return {
+            "question": question,
+            "resolved_question": resolved["resolved_question"],
+            "answer": routed.message or "I can’t do that yet — I only search files you’ve added.",
+            "sources": [],
+            "abstained": True,
+            "confidence": 0.0,
+            "language": prepared.language,
+            "intent": routed.intent,
+            "needs_access": bool(routed.needs_access),
+            "access_kind": routed.access_kind,
+            "session_id": session.session_id,
+            "llm_used": False,
+            "stages": stages,
+        }
+
+    # Router filters fill gaps when API did not pass explicit filters.
+    if not country and routed.filters.get("country"):
+        trip_hints["country"] = routed.filters["country"]
+    if not year and routed.filters.get("year"):
+        trip_hints["year"] = str(routed.filters["year"])
+    if not city and routed.filters.get("city"):
+        trip_hints["city"] = routed.filters["city"]
+
     kb_dense, kb_lex, kb_meta = _kb_candidates(prepared, RETRIEVE_CANDIDATES)
-    doc_dense, doc_lex, doc_legacy, doc_meta = _doc_candidates(
+    doc_dense, doc_lex, doc_legacy, doc_fts, doc_meta = _doc_candidates(
         resolved["resolved_question"], prepared, RETRIEVE_CANDIDATES, trip_hints=trip_hints
     )
     if kind_filter:
@@ -411,6 +503,7 @@ def retrieve_verified(
         doc_dense = [item for item in doc_dense if item[0] in keep_ids]
         doc_lex = [item for item in doc_lex if item[0] in keep_ids]
         doc_legacy = [item for item in doc_legacy if item[0] in keep_ids]
+        doc_fts = [item for item in doc_fts if item[0] in keep_ids]
         doc_meta = {doc_id: meta for doc_id, meta in doc_meta.items() if doc_id in keep_ids}
         # Media filters are about the user's files, not the curated KB.
         prefer_kb = False
@@ -427,16 +520,21 @@ def retrieve_verified(
     except Exception:
         has_indexed_files = False
 
-    fileish = bool(kind_filter) or bool(trip_hints.get("trip") or trip_hints.get("country") or trip_hints.get("year")) or any(
-        term in prepared.normalized
-        for term in (
-            "file", "document", "pdf", "photo", "photos", "picture", "pictures",
-            "image", "images", "png", "jpg", "jpeg", "screenshot",
-            "video", "invoice", "receipt", "indexed", "wrote", "write",
-            "my notes", "folder", "tour", "trip", "travel", "vacation", "hotel",
-            "booking", "samrawit", "essay", "cv", "resume", "statement",
-            "purpose", "sop", "letter", "shelf", "desktop", "gemini",
-            "ፋይል", "ሰነድ", "ፎቶ", "ምስል",
+    fileish = (
+        routed.intent in {"file_lookup", "trip_search", "metadata_filter", "semantic_search"}
+        or bool(kind_filter)
+        or bool(trip_hints.get("trip") or trip_hints.get("country") or trip_hints.get("year"))
+        or any(
+            term in prepared.normalized
+            for term in (
+                "file", "document", "pdf", "photo", "photos", "picture", "pictures",
+                "image", "images", "png", "jpg", "jpeg", "screenshot",
+                "video", "invoice", "receipt", "indexed", "wrote", "write",
+                "my notes", "folder", "tour", "trip", "travel", "vacation", "hotel",
+                "booking", "samrawit", "essay", "cv", "resume", "statement",
+                "purpose", "sop", "letter", "shelf", "desktop", "gemini",
+                "ፋይል", "ሰነድ", "ፎቶ", "ምስል",
+            )
         )
     )
     # Personal-file product: once anything is indexed, prefer the user's files
@@ -447,9 +545,11 @@ def retrieve_verified(
 
     rankings = []
     if fileish:
-        # File questions: documents first; KB only as weak tie-break.
+        # File questions: exact/legacy + FTS keyword + dense + BM25; KB weak tie-break.
         if doc_legacy:
             rankings.append(doc_legacy)
+        if doc_fts:
+            rankings.append(doc_fts)
         if doc_dense:
             rankings.append(doc_dense)
         if doc_lex:
@@ -467,6 +567,8 @@ def retrieve_verified(
             rankings.append(doc_dense)
         if doc_lex:
             rankings.append(doc_lex)
+        if doc_fts:
+            rankings.append(doc_fts)
 
     fused = reciprocal_rank_fusion(rankings, k=RRF_K) if rankings else []
     candidates = attach_meta(fused, meta_by_id, limit=RETRIEVE_CANDIDATES)

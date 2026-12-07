@@ -1,16 +1,18 @@
-"""SQLite index of chunks and their vectors."""
+"""SQLite index of chunks, FTS5 keyword search, vectors, and jobs queue."""
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
+import time
 from pathlib import Path
 
 import numpy as np
 
 from local_rag.settings import MODEL_ID
 
-INDEX_PATH = Path(__file__).resolve().parents[1] / "data" / "index.sqlite"
+INDEX_PATH = Path(__file__).resolve().parents[2] / "data" / "index.sqlite"
 
 
 def connect() -> sqlite3.Connection:
@@ -63,6 +65,16 @@ def connect() -> sqlite3.Connection:
             relation_type TEXT,
             PRIMARY KEY (path_a, path_b)
         );
+        CREATE TABLE IF NOT EXISTS jobs (
+            id INTEGER PRIMARY KEY,
+            type TEXT NOT NULL,
+            payload_json TEXT,
+            state TEXT NOT NULL DEFAULT 'pending',
+            attempts INTEGER NOT NULL DEFAULT 0,
+            error TEXT,
+            created_at REAL,
+            updated_at REAL
+        );
         """
     )
     _ensure_columns(
@@ -78,15 +90,50 @@ def connect() -> sqlite3.Connection:
             "device": "TEXT",
             "duration": "REAL",
             "clip_vector": "BLOB",
+            "size": "INTEGER",
+            "mtime_ns": "INTEGER",
+            "inode": "INTEGER",
+            "status": "TEXT",
+            "category": "TEXT",
         },
     )
     _ensure_columns(conn, "chunks", {"city": "TEXT", "roles": "TEXT"})
+    _ensure_fts(conn)
     conn.execute(
         "INSERT INTO meta(key, value) VALUES('model', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
         (MODEL_ID,),
     )
     conn.commit()
     return conn
+
+
+def _ensure_fts(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        """
+        CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
+            path UNINDEXED,
+            name,
+            text,
+            tokenize='porter unicode61'
+        )
+        """
+    )
+    # Backfill FTS from chunks once when the keyword index is empty.
+    try:
+        fts_n = int(conn.execute("SELECT COUNT(*) FROM chunks_fts").fetchone()[0])
+        chunks_n = int(conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0])
+    except sqlite3.Error:
+        return
+    if fts_n == 0 and chunks_n > 0:
+        conn.execute("DELETE FROM chunks_fts")
+        conn.execute(
+            """
+            INSERT INTO chunks_fts(path, name, text)
+            SELECT c.path, COALESCE(f.name, c.path), c.text
+            FROM chunks c
+            LEFT JOIN files f ON f.path = c.path
+            """
+        )
 
 
 def _ensure_columns(conn: sqlite3.Connection, table: str, columns: dict[str, str]) -> None:
@@ -113,6 +160,7 @@ def clear_all() -> dict:
             conn.execute("DELETE FROM chunks")
             conn.execute("DELETE FROM files")
             conn.execute("DELETE FROM relations")
+            conn.execute("DELETE FROM chunks_fts")
             conn.execute("DELETE FROM meta WHERE key != 'model'")
             conn.commit()
             # Checkpoint WAL into the main file before we replace anything.
@@ -139,20 +187,51 @@ def clear_all() -> dict:
     }
 
 
+def _fts_delete_path(conn: sqlite3.Connection, path: str) -> None:
+    conn.execute("DELETE FROM chunks_fts WHERE path = ?", (path,))
+
+
+def _fts_insert_chunks(conn: sqlite3.Connection, record: dict, chunks: list[dict]) -> None:
+    name = record.get("name") or Path(record["path"]).name
+    rows = []
+    for chunk in chunks:
+        rows.append(
+            {
+                "path": record["path"],
+                "name": name,
+                "text": chunk.get("text") or "",
+            }
+        )
+    if rows:
+        conn.executemany(
+            "INSERT INTO chunks_fts(path, name, text) VALUES (:path, :name, :text)",
+            rows,
+        )
+
+
 def replace_file(record: dict, chunks: list[dict]) -> None:
+    payload = {
+        "size": None,
+        "mtime_ns": None,
+        "inode": None,
+        "status": "active",
+        "category": None,
+        **record,
+    }
     with connect() as conn:
-        conn.execute("DELETE FROM chunks WHERE path = ?", (record["path"],))
+        conn.execute("DELETE FROM chunks WHERE path = ?", (payload["path"],))
+        _fts_delete_path(conn, payload["path"])
         conn.execute(
             """
             INSERT INTO files(
                 path, name, kind, fingerprint, captured_at, time_source, country, city, language, roles,
                 place_source, lat, lon, chars, ocr_used, warning, preview, content_hash, enrichment_json, device, duration,
-                clip_vector
+                clip_vector, size, mtime_ns, inode, status, category
             )
             VALUES (
                 :path, :name, :kind, :fingerprint, :captured_at, :time_source, :country, :city, :language, :roles,
                 :place_source, :lat, :lon, :chars, :ocr_used, :warning, :preview, :content_hash, :enrichment_json, :device, :duration,
-                :clip_vector
+                :clip_vector, :size, :mtime_ns, :inode, :status, :category
             )
             ON CONFLICT(path) DO UPDATE SET
                 name=excluded.name,
@@ -175,9 +254,14 @@ def replace_file(record: dict, chunks: list[dict]) -> None:
                 enrichment_json=excluded.enrichment_json,
                 device=excluded.device,
                 duration=excluded.duration,
-                clip_vector=excluded.clip_vector
+                clip_vector=excluded.clip_vector,
+                size=excluded.size,
+                mtime_ns=excluded.mtime_ns,
+                inode=excluded.inode,
+                status=excluded.status,
+                category=excluded.category
             """,
-            record,
+            payload,
         )
         conn.executemany(
             """
@@ -186,6 +270,45 @@ def replace_file(record: dict, chunks: list[dict]) -> None:
             """,
             chunks,
         )
+        _fts_insert_chunks(conn, payload, chunks)
+        conn.commit()
+
+
+def upsert(record: dict, chunks: list[dict]) -> None:
+    """Public store contract alias for replace_file."""
+    replace_file(record, chunks)
+
+
+def mark_file_status(path: str, status: str) -> None:
+    with connect() as conn:
+        conn.execute("UPDATE files SET status = ? WHERE path = ?", (status, path))
+        conn.commit()
+
+
+def move_file_path(old_path: str, new_path: str, *, name: str | None = None) -> bool:
+    """Relocate an indexed row when content_hash matches a moved file."""
+    with connect() as conn:
+        row = conn.execute("SELECT * FROM files WHERE path = ?", (old_path,)).fetchone()
+        if not row:
+            return False
+        new_name = name or Path(new_path).name
+        chunk_rows = conn.execute(
+            "SELECT ordinal, text, kind, captured_at, country, city, roles, vector FROM chunks WHERE path = ?",
+            (old_path,),
+        ).fetchall()
+        conn.execute(
+            "UPDATE files SET path = ?, name = ?, status = 'active' WHERE path = ?",
+            (new_path, new_name, old_path),
+        )
+        conn.execute("UPDATE chunks SET path = ? WHERE path = ?", (new_path, old_path))
+        _fts_delete_path(conn, old_path)
+        _fts_insert_chunks(
+            conn,
+            {"path": new_path, "name": new_name},
+            [dict(c) for c in chunk_rows],
+        )
+        conn.commit()
+    return True
 
 
 def delete_missing(keep_paths: set[str]) -> int:
@@ -195,6 +318,8 @@ def delete_missing(keep_paths: set[str]) -> int:
         for path in stale:
             conn.execute("DELETE FROM chunks WHERE path = ?", (path,))
             conn.execute("DELETE FROM files WHERE path = ?", (path,))
+            _fts_delete_path(conn, path)
+        conn.commit()
     return len(stale)
 
 
@@ -204,8 +329,10 @@ def list_files() -> list[dict]:
             """
             SELECT path, name, kind, captured_at, time_source, country, city, language, roles,
                    place_source, lat, lon, chars, ocr_used, warning, preview, content_hash,
-                   enrichment_json, device, duration
-            FROM files ORDER BY name
+                   enrichment_json, device, duration, size, mtime_ns, status, category
+            FROM files
+            WHERE COALESCE(status, 'active') != 'missing'
+            ORDER BY name
             """
         ).fetchall()
     return [dict(row) for row in rows]
@@ -432,3 +559,138 @@ def _keep_confident(hits: list[dict], k: int, query_terms: set[str] | None = Non
         if len(kept) >= k:
             break
     return kept
+
+
+def _fts_query(query: str) -> str:
+    """Build a safe FTS5 MATCH string from free text."""
+    terms = re.findall(r"[A-Za-z0-9_]{2,}", query or "")
+    cleaned = []
+    for term in terms[:12]:
+        cleaned.append(f'"{term}"')
+    return " OR ".join(cleaned)
+
+
+def fts_search(query: str, k: int = 30) -> list[dict]:
+    """Keyword search over chunk text + filename via FTS5."""
+    match = _fts_query(query)
+    if not match:
+        return []
+    with connect() as conn:
+        try:
+            rows = conn.execute(
+                """
+                SELECT path, name, text, bm25(chunks_fts) AS rank
+                FROM chunks_fts
+                WHERE chunks_fts MATCH ?
+                ORDER BY rank
+                LIMIT ?
+                """,
+                (match, k),
+            ).fetchall()
+        except sqlite3.OperationalError:
+            return []
+    hits = []
+    seen = set()
+    for row in rows:
+        path = row["path"]
+        if path in seen:
+            continue
+        seen.add(path)
+        # bm25() is lower-is-better; invert for RRF-friendly positive scores.
+        rank = float(row["rank"] or 0.0)
+        score = 1.0 / (1.0 + max(0.0, rank))
+        hits.append(
+            {
+                "path": path,
+                "name": row["name"],
+                "text": row["text"],
+                "score": score,
+                "source": "fts5",
+            }
+        )
+        if len(hits) >= k:
+            break
+    return hits
+
+
+def enqueue_job(job_type: str, payload: dict | None = None) -> int:
+    now = time.time()
+    with connect() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO jobs(type, payload_json, state, attempts, created_at, updated_at)
+            VALUES (?, ?, 'pending', 0, ?, ?)
+            """,
+            (job_type, json.dumps(payload or {}, ensure_ascii=False), now, now),
+        )
+        conn.commit()
+        return int(cur.lastrowid)
+
+
+def next_job(states: tuple[str, ...] = ("pending",)) -> dict | None:
+    placeholders = ",".join("?" for _ in states)
+    with connect() as conn:
+        row = conn.execute(
+            f"""
+            SELECT id, type, payload_json, state, attempts, error, created_at, updated_at
+            FROM jobs
+            WHERE state IN ({placeholders})
+            ORDER BY id ASC
+            LIMIT 1
+            """,
+            states,
+        ).fetchone()
+    if not row:
+        return None
+    item = dict(row)
+    try:
+        item["payload"] = json.loads(item.pop("payload_json") or "{}")
+    except json.JSONDecodeError:
+        item["payload"] = {}
+    return item
+
+
+def update_job(job_id: int, *, state: str | None = None, error: str | None = None, bump_attempts: bool = False) -> None:
+    with connect() as conn:
+        row = conn.execute("SELECT attempts FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        if not row:
+            return
+        attempts = int(row["attempts"] or 0) + (1 if bump_attempts else 0)
+        fields = ["updated_at = ?"]
+        values: list = [time.time()]
+        if state is not None:
+            fields.append("state = ?")
+            values.append(state)
+        if error is not None:
+            fields.append("error = ?")
+            values.append(error[:2000])
+        if bump_attempts:
+            fields.append("attempts = ?")
+            values.append(attempts)
+        values.append(job_id)
+        conn.execute(f"UPDATE jobs SET {', '.join(fields)} WHERE id = ?", values)
+        conn.commit()
+
+
+def list_jobs(limit: int = 50) -> list[dict]:
+    with connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT id, type, payload_json, state, attempts, error, created_at, updated_at
+            FROM jobs
+            ORDER BY id DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+    out = []
+    for row in rows:
+        item = dict(row)
+        try:
+            item["payload"] = json.loads(item.pop("payload_json") or "{}")
+        except json.JSONDecodeError:
+            item["payload"] = {}
+            item.pop("payload_json", None)
+        out.append(item)
+    return out
+

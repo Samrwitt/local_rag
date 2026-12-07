@@ -6,551 +6,593 @@
   <title>Shelf</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,650&family=Nunito:wght@400;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&family=Source+Serif+4:opsz,wght@8..60,500;8..60,600&display=swap" rel="stylesheet" />
   <style>
     :root {
-      --bg0: #eef8f2;
-      --bg1: #f5fbf7;
-      --paper: #f9fdfb;
-      --paper-2: #ffffff;
-      --ink: #2a3d35;
-      --mute: #748780;
-      --line: #ddeee4;
-      --leaf: #9fd0b4;
-      --leaf-mid: #8bc4a4;
-      --leaf-deep: #5ea882;
-      --leaf-soft: #eef8f2;
-      --mint: #d5eedf;
-      --glow: rgba(191, 230, 208, 0.45);
-      --shadow: 0 12px 32px rgba(120, 160, 140, 0.08);
-      --radius: 20px;
+      --bg: #f4f5f2;
+      --surface: #ffffff;
+      --ink: #1f2a24;
+      --mute: #66756c;
+      --line: #e2e8e3;
+      --accent: #3d6b54;
+      --accent-soft: #e8f1ec;
+      --warn: #8a5a2b;
+      --danger: #8b3d3d;
+      --radius: 14px;
+      --shadow: 0 1px 2px rgba(31, 42, 36, 0.04), 0 8px 24px rgba(31, 42, 36, 0.05);
     }
 
     * { box-sizing: border-box; }
-
+    html, body { margin: 0; min-height: 100%; }
     body {
-      margin: 0;
-      min-height: 100vh;
       color: var(--ink);
-      font: 16px/1.55 Nunito, "Segoe UI", sans-serif;
-      background:
-        radial-gradient(900px 480px at 90% -5%, #ffffff, transparent 55%),
-        radial-gradient(700px 420px at 0% 100%, var(--glow), transparent 55%),
-        linear-gradient(180deg, #f7fcf9 0%, var(--bg0) 45%, #eef8f2 100%);
+      background: var(--bg);
+      font: 16px/1.5 Manrope, "Segoe UI", sans-serif;
     }
+    button, input, select, textarea { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    a { color: var(--accent); }
 
-    .shell {
-      width: min(880px, calc(100% - 28px));
+    .app {
+      width: min(980px, calc(100% - 32px));
       margin: 0 auto;
-      padding: 40px 0 72px;
+      padding: 28px 0 64px;
     }
 
-    .hero {
-      color: var(--ink);
-      margin-bottom: 24px;
-      animation: rise 0.65s ease both;
-    }
-
-    .hero .mark {
-      display: inline-flex;
-      align-items: center;
-      gap: 10px;
-      margin-bottom: 12px;
-      color: var(--leaf-deep);
-      font-weight: 700;
-    }
-
-    .hero-top {
+    .top {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
-      margin-bottom: 12px;
+      gap: 16px;
+      margin-bottom: 28px;
     }
-
-    .hero-top .mark { margin-bottom: 0; }
-
-    .trash-btn {
-      border: 1px solid var(--line);
-      background: #fff;
-      color: var(--mute);
-      border-radius: 12px;
-      width: 42px;
-      height: 42px;
-      display: grid;
-      place-items: center;
-      cursor: pointer;
-      font-size: 1.1rem;
-      line-height: 1;
-      transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
-    }
-
-    .trash-btn:hover {
-      color: #a35b5b;
-      border-color: #e7cfcf;
-      background: #fff7f7;
-    }
-
-    .hero .dot {
-      width: 12px;
-      height: 12px;
-      border-radius: 50%;
-      background: var(--leaf);
-      box-shadow: 0 0 0 6px rgba(124, 188, 154, 0.25);
-    }
-
-    .hero h1 {
-      margin: 0;
-      font-family: Fraunces, Georgia, serif;
-      font-weight: 650;
-      font-size: clamp(2.2rem, 6.5vw, 3.6rem);
-      letter-spacing: -0.03em;
-      line-height: 0.98;
-      color: #2a463a;
-    }
-
-    .hero p {
-      margin: 12px 0 0;
-      max-width: 28rem;
-      color: var(--mute);
-      font-size: 1.05rem;
-    }
-
-    .stage {
-      background: var(--paper-2);
-      border: 1px solid var(--line);
-      border-radius: calc(var(--radius) + 4px);
-      box-shadow: var(--shadow);
-      overflow: hidden;
-      animation: rise 0.8s ease 0.06s both;
-    }
-
-    .panel {
-      padding: 26px 26px 22px;
-      background: var(--paper-2);
-    }
-
-    .panel + .panel {
-      border-top: 1px solid var(--line);
-      background: var(--paper);
-    }
-
-    .step {
+    .brand {
       display: flex;
       align-items: baseline;
-      gap: 12px;
-      margin-bottom: 6px;
-    }
-
-    .step .n {
-      font-family: Fraunces, Georgia, serif;
-      font-size: 1.3rem;
-      color: var(--leaf-mid);
-      font-weight: 650;
-    }
-
-    .step h2 {
-      margin: 0;
-      font-family: Fraunces, Georgia, serif;
-      font-size: 1.45rem;
-      font-weight: 650;
-      letter-spacing: -0.02em;
-      color: #2f4a3d;
-    }
-
-    .blurb {
-      margin: 0 0 16px;
-      color: var(--mute);
-    }
-
-    .pickers {
-      display: grid;
-      gap: 12px;
-      max-width: 520px;
-    }
-
-    .field {
-      display: grid;
-      gap: 6px;
-    }
-
-    .field span {
-      font-size: 0.88rem;
-      font-weight: 700;
-      color: var(--mute);
-    }
-
-    .field select {
-      width: 100%;
-      border: 1px solid var(--line);
-      background: #fff;
-      color: var(--ink);
-      border-radius: 14px;
-      padding: 12px 14px;
-      font: inherit;
-      font-weight: 600;
-    }
-
-    .field select:focus {
-      outline: 3px solid rgba(124, 188, 154, 0.28);
-      border-color: var(--leaf);
-    }
-
-    .path-note {
-      color: var(--mute);
-      font-size: 0.85rem;
-      margin-top: 4px;
-    }
-
-    @media (max-width: 720px) {
-      .panel { padding: 20px 16px; }
-    }
-
-    .actions {
-      display: flex;
-      flex-wrap: wrap;
       gap: 10px;
-      align-items: center;
-      margin-top: 14px;
     }
-
-    .primary {
-      border: 0;
-      border-radius: 999px;
-      padding: 12px 20px;
-      font: inherit;
-      font-weight: 700;
-      cursor: pointer;
-      background: var(--leaf);
-      color: #f7fff9;
-      box-shadow: 0 8px 18px rgba(104, 173, 138, 0.28);
-      transition: transform 0.15s ease, background 0.15s ease;
+    .brand h1 {
+      margin: 0;
+      font-family: "Source Serif 4", Georgia, serif;
+      font-size: 1.75rem;
+      font-weight: 600;
+      letter-spacing: -0.02em;
     }
-
-    .primary:hover { background: var(--leaf-mid); transform: translateY(-1px); }
-    .primary:disabled { opacity: 0.55; cursor: wait; transform: none; }
-
-    .soft {
-      border: 1px solid var(--line);
-      background: #fff;
-      color: var(--ink);
-      border-radius: 999px;
-      padding: 12px 18px;
-      font: inherit;
-      font-weight: 700;
-      cursor: pointer;
-    }
-
-    .status {
-      margin-left: auto;
+    .brand span {
       color: var(--mute);
       font-size: 0.92rem;
     }
-
-    .ask-box { display: grid; gap: 12px; }
-
-    textarea {
-      width: 100%;
-      min-height: 110px;
-      resize: vertical;
+    .nav {
+      display: flex;
+      gap: 6px;
+      background: var(--surface);
       border: 1px solid var(--line);
-      border-radius: 18px;
-      padding: 16px 18px;
-      font: inherit;
-      font-size: 1.05rem;
+      border-radius: 999px;
+      padding: 4px;
+    }
+    .nav button {
+      border: 0;
+      background: transparent;
+      border-radius: 999px;
+      padding: 8px 14px;
+      font-weight: 600;
+      color: var(--mute);
+    }
+    .nav button.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: calc(var(--radius) + 2px);
+      box-shadow: var(--shadow);
+      padding: 22px;
+    }
+    .card + .card { margin-top: 16px; }
+
+    .hero-copy {
+      margin: 0 0 18px;
+      color: var(--mute);
+      max-width: 36rem;
+    }
+    .hero-copy strong { color: var(--ink); font-weight: 600; }
+
+    .search-wrap {
+      display: grid;
+      gap: 12px;
+    }
+    .search-row {
+      display: flex;
+      gap: 10px;
+      align-items: stretch;
+    }
+    .search-row input {
+      flex: 1;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 14px 16px;
       background: #fff;
+      font-size: 1.05rem;
+    }
+    .search-row input:focus,
+    .filters select:focus,
+    .field input:focus,
+    .field select:focus,
+    .field textarea:focus {
+      outline: 2px solid rgba(61, 107, 84, 0.25);
+      border-color: var(--accent);
+    }
+    .btn {
+      border: 1px solid var(--line);
+      background: #fff;
+      border-radius: 12px;
+      padding: 12px 16px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .btn.primary {
+      border-color: var(--accent);
+      background: var(--accent);
+      color: #fff;
+    }
+    .btn.primary:disabled { opacity: 0.55; cursor: wait; }
+    .btn.danger { color: var(--danger); border-color: #e7d2d2; }
+    .btn.ghost { background: transparent; }
+
+    .filters {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+      gap: 10px;
+    }
+    .filters[hidden], .view[hidden], .progress[hidden], .onboard-extra[hidden], .access-box[hidden] {
+      display: none !important;
+    }
+    .access-box:not([hidden]) {
+      display: block;
+    }
+    .filters label, .field {
+      display: grid;
+      gap: 6px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--mute);
+    }
+    .filters select, .field select, .field input, .field textarea {
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 10px 12px;
+      background: #fff;
+      font-weight: 500;
       color: var(--ink);
     }
-
-    textarea:focus {
-      outline: 3px solid rgba(124, 188, 154, 0.28);
-      border-color: var(--leaf);
-    }
-
-    .ask-row {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 10px;
-      align-items: center;
-    }
-
-    .count-pill {
+    .filter-toggle {
       display: inline-flex;
       align-items: center;
-      gap: 8px;
-      padding: 8px 12px;
-      border-radius: 999px;
-      background: var(--leaf-soft);
-      color: var(--leaf-deep);
-      font-size: 0.88rem;
-      font-weight: 700;
+      gap: 6px;
+      border: 0;
+      background: transparent;
+      color: var(--accent);
+      font-weight: 600;
+      padding: 0;
     }
 
     .answer {
-      margin-top: 8px;
+      margin-top: 18px;
       padding: 18px;
-      border-radius: 18px;
-      background: #fff;
-      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: var(--accent-soft);
+      border: 1px solid #d7e6dd;
       white-space: pre-wrap;
       overflow-wrap: anywhere;
-      min-height: 72px;
+    }
+    .answer.muted { background: #f7f8f6; border-color: var(--line); color: var(--mute); }
+    .access-box {
+      margin-top: 14px;
+      padding-top: 14px;
+      border-top: 1px solid #d7e6dd;
+    }
+    .access-box p {
+      margin: 0 0 12px;
+      color: var(--mute);
+      font-size: 0.92rem;
+      white-space: normal;
     }
 
-    .answer.empty { color: var(--mute); }
-
-    .filters {
+    .sources { display: grid; gap: 12px; margin-top: 16px; }
+    .source {
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 16px;
+      background: #fff;
+    }
+    .source-head {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      align-items: start;
+    }
+    .source h3 {
+      margin: 0;
+      font-family: "Source Serif 4", Georgia, serif;
+      font-size: 1.12rem;
+      font-weight: 600;
+      word-break: break-word;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 4px 8px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-size: 0.75rem;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .meta {
+      margin: 8px 0 0;
+      color: var(--mute);
+      font-size: 0.9rem;
+    }
+    .cite {
+      margin: 10px 0 0;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: #f7f8f6;
+      color: var(--ink);
+      font-size: 0.9rem;
+    }
+    .preview {
+      display: block;
+      max-width: 100%;
+      max-height: 200px;
+      margin-top: 12px;
+      border-radius: 10px;
+      object-fit: cover;
+      border: 1px solid var(--line);
+    }
+    .actions {
       display: flex;
       flex-wrap: wrap;
       gap: 8px;
+      margin-top: 14px;
     }
+    .actions .btn { padding: 8px 12px; font-size: 0.9rem; }
 
-    .filters select {
-      border: 1px solid var(--line);
-      background: #fff;
-      color: var(--ink);
-      border-radius: 12px;
-      padding: 8px 12px;
-      font: inherit;
-      font-weight: 600;
+    .progress {
+      margin-bottom: 16px;
+      border-left: 3px solid var(--accent);
     }
-
-    .hits { margin-top: 14px; display: grid; gap: 10px; }
-
-    .hit {
-      padding: 16px 18px;
-      border-radius: 18px;
-      background: #fff;
-      border: 1px solid var(--line);
-      animation: rise 0.35s ease both;
-    }
-
-    .hit h3 {
+    .progress h2 {
       margin: 0 0 6px;
-      font-size: 1.12rem;
-      font-family: Fraunces, Georgia, serif;
-      font-weight: 650;
-      color: #2f4a3d;
+      font-size: 1rem;
+      font-weight: 700;
+    }
+    .progress p { margin: 0 0 12px; color: var(--mute); font-size: 0.92rem; }
+    .meters {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .meter {
+      background: var(--accent-soft);
+      border-radius: 10px;
+      padding: 10px;
+      text-align: center;
+    }
+    .meter b { display: block; font-size: 1.2rem; }
+    .meter span { color: var(--mute); font-size: 0.78rem; font-weight: 600; }
+    .bar {
+      height: 8px;
+      background: #e7eee9;
+      border-radius: 999px;
+      overflow: hidden;
+      margin-bottom: 12px;
+    }
+    .bar > i {
+      display: block;
+      height: 100%;
+      width: 0;
+      background: var(--accent);
+      border-radius: inherit;
+    }
+
+    .lib-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+    .lib-tabs button {
+      border: 1px solid var(--line);
+      background: #fff;
+      border-radius: 999px;
+      padding: 8px 12px;
+      font-weight: 600;
+      color: var(--mute);
+    }
+    .lib-tabs button.active {
+      border-color: var(--accent);
+      color: var(--accent);
+      background: var(--accent-soft);
+    }
+    .group { margin-bottom: 18px; }
+    .group h3 {
+      margin: 0 0 8px;
+      font-size: 0.95rem;
+      color: var(--mute);
+      font-weight: 700;
+    }
+    .group-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+      gap: 10px;
+    }
+    .file-chip {
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 12px;
+      background: #fff;
+      text-align: left;
+      width: 100%;
+    }
+    .file-chip strong {
+      display: block;
+      font-size: 0.95rem;
+      margin-bottom: 4px;
       word-break: break-word;
     }
+    .file-chip span { color: var(--mute); font-size: 0.82rem; }
 
-    .hit .meta {
-      color: var(--mute);
-      font-size: 0.92rem;
-      margin-bottom: 8px;
-    }
+    .pickers { display: grid; gap: 12px; max-width: 520px; }
+    .crumbs { margin-top: 4px; color: var(--mute); font-size: 0.85rem; font-weight: 500; }
+    .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 14px; }
+    .hint { color: var(--mute); font-size: 0.9rem; margin: 0; }
 
-    .hit .location {
-      color: var(--ink);
-      font-size: 0.95rem;
-      margin: 0 0 4px;
-    }
-
-    .hit .location strong {
-      color: var(--leaf-deep);
-      font-weight: 700;
-    }
-
-    .hit .path-tiny {
-      color: var(--mute);
-      font-size: 0.8rem;
-      word-break: break-all;
-      margin: 0 0 12px;
-    }
-
-    .hit .links {
-      margin-top: 4px;
-      display: flex;
-      gap: 10px;
-      flex-wrap: wrap;
-    }
-
-    .hit .links a {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      background: var(--leaf);
-      color: #214233;
-      font-weight: 700;
-      font-size: 0.92rem;
-      text-decoration: none;
-      border-radius: 12px;
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 24px;
+      transform: translateX(-50%);
+      background: var(--ink);
+      color: #fff;
       padding: 10px 16px;
+      border-radius: 999px;
+      font-size: 0.9rem;
+      font-weight: 600;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease;
+      z-index: 20;
     }
+    .toast.show { opacity: 1; }
 
-    .hit .links a.secondary {
-      background: #fff;
-      border: 1px solid var(--line);
-      color: var(--leaf-deep);
-    }
-
-    .hit .links a:hover { filter: brightness(0.97); }
-
-    .hit img.preview {
-      display: block;
-      max-width: 100%;
-      max-height: 180px;
-      margin: 0 0 12px;
-      border-radius: 14px;
-      object-fit: cover;
-    }
-
-    .indexed {
-      margin-top: 18px;
-      color: var(--mute);
-      font-size: 0.92rem;
-    }
-
-    .indexed summary {
-      cursor: pointer;
-      font-weight: 700;
-      color: var(--leaf-deep);
-      list-style: none;
-    }
-
-    .indexed summary::-webkit-details-marker { display: none; }
-
-    .indexed-list {
-      margin-top: 10px;
-      display: grid;
-      gap: 6px;
-      max-height: 180px;
-      overflow: auto;
-    }
-
-    .indexed-list div {
-      padding: 8px 10px;
-      border-radius: 10px;
-      background: var(--leaf-soft);
-      font-size: 0.88rem;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-
-    @keyframes rise {
-      from { opacity: 0; transform: translateY(10px); }
-      to { opacity: 1; transform: none; }
+    @media (max-width: 720px) {
+      .app { width: calc(100% - 20px); padding-top: 18px; }
+      .top { flex-direction: column; align-items: stretch; }
+      .nav { justify-content: space-between; }
+      .search-row { flex-direction: column; }
+      .meters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
   </style>
 </head>
 <body>
-  <div class="shell">
-    <header class="hero">
-      <div class="hero-top">
-        <div class="mark"><span class="dot" aria-hidden="true"></span><span>Shelf</span></div>
-        <button class="trash-btn" id="clear-btn" type="button" title="Clear all indexed files" aria-label="Clear all indexed files">🗑</button>
+  <div class="app">
+    <header class="top">
+      <div class="brand">
+        <h1>Shelf</h1>
+        <span id="ready-label">Your files, easy to find</span>
       </div>
-      <h1>Your files,<br />easy to ask.</h1>
-      <p>Add what you want to search, then ask.</p>
+      <nav class="nav" aria-label="Main">
+        <button type="button" data-view="search" class="active">Search</button>
+        <button type="button" data-view="library">Library</button>
+        <button type="button" data-view="add">Add</button>
+      </nav>
     </header>
 
-    <main class="stage">
-      <section class="panel">
-        <div class="step"><span class="n">1</span><h2>Add files</h2></div>
-        <p class="blurb">Pick a place, then a folder, then a file — add something before you ask.</p>
+    <section class="card progress" id="progress" hidden>
+      <h2 id="progress-title">Adding files…</h2>
+      <p id="progress-msg">Working through your folder.</p>
+      <div class="bar" aria-hidden="true"><i id="progress-bar"></i></div>
+      <div class="meters">
+        <div class="meter"><b id="m-discovered">0</b><span>Found</span></div>
+        <div class="meter"><b id="m-processed">0</b><span>Done</span></div>
+        <div class="meter"><b id="m-pending">0</b><span>Waiting</span></div>
+        <div class="meter"><b id="m-failed">0</b><span>Skipped</span></div>
+      </div>
+      <div class="row">
+        <button class="btn" type="button" id="pause-btn">Pause</button>
+        <button class="btn" type="button" id="resume-btn" hidden>Resume</button>
+        <button class="btn danger" type="button" id="cancel-btn">Cancel</button>
+      </div>
+    </section>
 
+    <section class="view" id="view-search">
+      <div class="card">
+        <p class="hero-copy" id="search-blurb">
+          Ask in everyday words — a name, a trip, an invoice, a year…
+        </p>
+        <div class="search-wrap">
+          <form class="search-row" id="search-form">
+            <input id="question" type="search" placeholder="Find my sample invoice" autocomplete="off" />
+            <button class="btn primary" id="ask-btn" type="submit">Search</button>
+          </form>
+          <button class="filter-toggle" type="button" id="filter-toggle">Show filters</button>
+          <div class="filters" id="filters" hidden>
+            <label>Type
+              <select id="kind-filter">
+                <option value="any">Any type</option>
+                <option value="image">Photos</option>
+                <option value="video">Videos</option>
+                <option value="pdf">PDFs</option>
+                <option value="docx">Documents</option>
+                <option value="xlsx">Spreadsheets</option>
+                <option value="pptx">Presentations</option>
+                <option value="text">Notes</option>
+              </select>
+            </label>
+            <label>Year
+              <select id="year-filter"><option value="">Any year</option></select>
+            </label>
+            <label>Location
+              <select id="country-filter"><option value="">Anywhere</option></select>
+            </label>
+            <label>Category
+              <select id="category-filter"><option value="">Any category</option></select>
+            </label>
+            <label>Folder
+              <select id="folder-filter"><option value="">Any folder</option></select>
+            </label>
+            <label>From date
+              <input id="date-from" type="date" />
+            </label>
+            <label>To date
+              <input id="date-to" type="date" />
+            </label>
+            <label>Min size (MB)
+              <input id="size-min" type="number" min="0" step="0.1" placeholder="0" />
+            </label>
+            <label>Max size (MB)
+              <input id="size-max" type="number" min="0" step="0.1" placeholder="Any" />
+            </label>
+          </div>
+        </div>
+        <div id="answer" class="answer muted">Results will show up here.</div>
+        <div class="sources" id="sources"></div>
+      </div>
+    </section>
+
+    <section class="view" id="view-library" hidden>
+      <div class="card">
+        <p class="hero-copy">Your files stay where they are. Shelf only organizes a view of them.</p>
+        <div class="lib-tabs" id="lib-tabs">
+          <button type="button" data-group="by_type" class="active">By type</button>
+          <button type="button" data-group="by_topic">By topic</button>
+          <button type="button" data-group="by_date">By date</button>
+          <button type="button" data-group="by_location">By location</button>
+          <button type="button" data-group="by_folder">By folder</button>
+        </div>
+        <div id="library-body"></div>
+      </div>
+    </section>
+
+    <section class="view" id="view-add" hidden>
+      <div class="card" id="onboard">
+        <p class="hero-copy">
+          <strong>Get started in three steps.</strong>
+          Choose a place on this computer, pick a folder, then start adding. Your original files are never moved.
+        </p>
         <div class="pickers">
-          <label class="field">
-            <span>Place</span>
-            <select id="place-select">
-              <option value="">Choose a place…</option>
-            </select>
+          <label class="field">Place
+            <select id="place-select"><option value="">Choose a place…</option></select>
           </label>
-
-          <label class="field" id="folder-field" hidden>
-            <span>Folder</span>
-            <select id="folder-select">
-              <option value="">Choose a folder…</option>
-            </select>
-            <div class="path-note" id="crumbs"></div>
+          <label class="field" id="folder-field" hidden>Folder
+            <select id="folder-select"><option value="">Choose a folder…</option></select>
+            <div class="crumbs" id="crumbs"></div>
           </label>
-
-          <label class="field" id="file-field" hidden>
-            <span>File</span>
-            <select id="file-select">
-              <option value="">Choose a file…</option>
-            </select>
+          <label class="field" id="file-field" hidden>Optional: one file
+            <select id="file-select"><option value="">Whole folder</option></select>
           </label>
         </div>
-
-        <div class="actions" id="add-actions" hidden>
-          <button class="primary" id="index-files-btn" type="button">Add this file</button>
-          <button class="soft" id="index-folder-btn" type="button">Add this folder (up to 80 files)</button>
-          <button class="soft" id="cancel-index-btn" type="button" hidden>Stop indexing</button>
+        <div class="row" id="add-actions" hidden>
+          <button class="btn primary" type="button" id="index-folder-btn">Add this folder</button>
+          <button class="btn" type="button" id="index-file-btn">Add this file only</button>
+          <button class="btn ghost" type="button" id="exclusions-toggle">Skip some folders…</button>
         </div>
-        <div class="status" id="log" style="margin-top:10px;margin-left:0">Ready when you are.</div>
-
-        <details class="indexed">
-          <summary id="count">Nothing added yet</summary>
-          <div class="indexed-list" id="files"></div>
-        </details>
-      </section>
-
-      <section class="panel">
-        <div class="step"><span class="n">2</span><h2>Ask anything</h2></div>
-        <p class="blurb">Ask in everyday words — a name, a trip, an invoice, a year…</p>
-
-        <div class="ask-box">
-          <textarea id="question" placeholder="Example: my sample invoice"></textarea>
-          <div class="filters">
-            <select id="kind-filter" aria-label="File type">
-              <option value="any">Any kind of file</option>
-              <option value="image">Photos only</option>
-              <option value="video">Videos only</option>
-              <option value="pdf">PDFs only</option>
-              <option value="docx">Documents only</option>
-              <option value="text">Notes only</option>
-            </select>
-            <select id="year-filter" aria-label="Year">
-              <option value="">Any year</option>
-            </select>
+        <div class="onboard-extra" id="exclusions" hidden style="margin-top:16px">
+          <label class="field">Folder names to skip (one per line)
+            <textarea id="exclude-dirs" rows="6"></textarea>
+          </label>
+          <div class="row">
+            <button class="btn" type="button" id="save-exclusions">Save skip list</button>
+            <p class="hint">Useful for things like Downloads clutter or app folders.</p>
           </div>
-          <div class="ask-row">
-            <button class="primary" id="ask-btn" type="button">Find</button>
-            <span class="count-pill" id="ready-pill">Add files first</span>
-          </div>
-          <div id="status"></div>
-          <div id="answer" class="answer empty">Results will show up here.</div>
-          <div class="hits" id="sources"></div>
         </div>
-      </section>
-    </main>
+        <div class="row" style="margin-top:20px">
+          <button class="btn" type="button" id="revoke-access-btn">Turn off rename access</button>
+          <p class="hint" id="access-status">Rename access is off.</p>
+        </div>
+        <div class="row" style="margin-top:12px">
+          <button class="btn danger" type="button" id="clear-btn">Clear Shelf list</button>
+          <p class="hint">Removes Shelf’s search list only. Your real files stay put.</p>
+        </div>
+        <p class="hint" id="add-log" style="margin-top:14px">Ready when you are.</p>
+      </div>
+    </section>
   </div>
 
+  <div class="toast" id="toast" role="status"></div>
+
   <script>
-    const logEl = document.querySelector("#log");
-    const filesEl = document.querySelector("#files");
-    const countEl = document.querySelector("#count");
-    const readyPill = document.querySelector("#ready-pill");
-    const answerEl = document.querySelector("#answer");
-    const sourcesEl = document.querySelector("#sources");
-    const statusEl = document.querySelector("#status");
-    const indexFilesBtn = document.querySelector("#index-files-btn");
-    const indexFolderBtn = document.querySelector("#index-folder-btn");
-    const cancelIndexBtn = document.querySelector("#cancel-index-btn");
-    const askBtn = document.querySelector("#ask-btn");
-    const clearBtn = document.querySelector("#clear-btn");
-    const placeSelect = document.querySelector("#place-select");
-    const folderField = document.querySelector("#folder-field");
-    const folderSelect = document.querySelector("#folder-select");
-    const fileField = document.querySelector("#file-field");
-    const fileSelect = document.querySelector("#file-select");
-    const crumbs = document.querySelector("#crumbs");
-    const addActions = document.querySelector("#add-actions");
+    const state = {
+      view: "search",
+      indexedCount: 0,
+      library: null,
+      libGroup: "by_type",
+      currentPath: "",
+      parentPath: null,
+      roots: [],
+      pendingFiles: [],
+      poll: null,
+      paused: false,
+      suppressFolderChange: false,
+      sessionId: localStorage.getItem("shelf-session-id") || "",
+      renamePlan: [],
+    };
 
-    let poll = null;
-    let currentPath = "";
-    let parentPath = null;
-    let currentRoots = [];
-    let indexedCount = 0;
-    let pendingFiles = [];
-    let suppressFolderChange = false;
+    function ensureSession(id) {
+      if (id) {
+        state.sessionId = id;
+        localStorage.setItem("shelf-session-id", id);
+      } else if (!state.sessionId) {
+        state.sessionId = (crypto.randomUUID && crypto.randomUUID()) || String(Date.now());
+        localStorage.setItem("shelf-session-id", state.sessionId);
+      }
+      return state.sessionId;
+    }
+    ensureSession();
 
-    const saved = JSON.parse(localStorage.getItem("local-files-ui") || "{}");
+    const els = {
+      ready: document.querySelector("#ready-label"),
+      progress: document.querySelector("#progress"),
+      progressTitle: document.querySelector("#progress-title"),
+      progressMsg: document.querySelector("#progress-msg"),
+      progressBar: document.querySelector("#progress-bar"),
+      mDiscovered: document.querySelector("#m-discovered"),
+      mProcessed: document.querySelector("#m-processed"),
+      mPending: document.querySelector("#m-pending"),
+      mFailed: document.querySelector("#m-failed"),
+      pauseBtn: document.querySelector("#pause-btn"),
+      resumeBtn: document.querySelector("#resume-btn"),
+      cancelBtn: document.querySelector("#cancel-btn"),
+      question: document.querySelector("#question"),
+      answer: document.querySelector("#answer"),
+      sources: document.querySelector("#sources"),
+      filters: document.querySelector("#filters"),
+      filterToggle: document.querySelector("#filter-toggle"),
+      libraryBody: document.querySelector("#library-body"),
+      placeSelect: document.querySelector("#place-select"),
+      folderField: document.querySelector("#folder-field"),
+      folderSelect: document.querySelector("#folder-select"),
+      fileField: document.querySelector("#file-field"),
+      fileSelect: document.querySelector("#file-select"),
+      crumbs: document.querySelector("#crumbs"),
+      addActions: document.querySelector("#add-actions"),
+      addLog: document.querySelector("#add-log"),
+      exclusions: document.querySelector("#exclusions"),
+      excludeDirs: document.querySelector("#exclude-dirs"),
+      toast: document.querySelector("#toast"),
+      searchBlurb: document.querySelector("#search-blurb"),
+    };
 
-    function saveSettings() {
-      localStorage.setItem("local-files-ui", JSON.stringify({ browsePath: currentPath || "" }));
+    function toast(msg) {
+      els.toast.textContent = msg;
+      els.toast.classList.add("show");
+      clearTimeout(toast._t);
+      toast._t = setTimeout(() => els.toast.classList.remove("show"), 1800);
     }
 
     function escapeHtml(value) {
@@ -559,51 +601,15 @@
       }[ch]));
     }
 
-    function formatSize(bytes) {
-      if (bytes < 1024) return `${bytes} B`;
-      if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
-      return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-    }
-
     function niceKind(kind) {
-      return ({ image: "Photo", video: "Video", pdf: "PDF", docx: "Document", text: "Note" }[kind]) || kind;
-    }
-
-    function hideFiles() {
-      fileField.hidden = true;
-      fileSelect.innerHTML = `<option value="">Choose a file…</option>`;
-      pendingFiles = [];
-    }
-
-    function hideFolderAndFiles() {
-      currentPath = "";
-      parentPath = null;
-      folderField.hidden = true;
-      folderSelect.innerHTML = `<option value="">Choose a folder…</option>`;
-      crumbs.textContent = "";
-      addActions.hidden = true;
-      hideFiles();
-    }
-
-    function fillPlaces() {
-      placeSelect.innerHTML = `<option value="">Choose a place…</option>` +
-        currentRoots.map(root =>
-          `<option value="${escapeHtml(root.path)}">${escapeHtml(root.label)}</option>`
-        ).join("");
-    }
-
-    function matchPlace(path) {
-      let best = null;
-      currentRoots.forEach(root => {
-        if (path === root.path || (path || "").startsWith(root.path + "/")) {
-          if (!best || root.path.length > best.path.length) best = root;
-        }
-      });
-      return best;
+      return ({
+        image: "Photo", video: "Video", audio: "Audio", pdf: "PDF",
+        docx: "Document", pptx: "Presentation", xlsx: "Spreadsheet", text: "Note"
+      }[kind]) || (kind || "File");
     }
 
     function friendlyPath(path) {
-      const home = (currentRoots.find(r => r.label === "Home") || {}).path;
+      const home = (state.roots.find(r => r.label === "Home") || {}).path;
       if (home && path.startsWith(home)) {
         const rest = path.slice(home.length).replace(/^\/+/, "");
         return rest ? `Home / ${rest.split("/").join(" / ")}` : "Home";
@@ -611,161 +617,365 @@
       return path;
     }
 
-    function showAddActions() {
-      addActions.hidden = false;
+    function folderLabel(path) {
+      const labels = ["Downloads", "Documents", "Desktop", "Pictures", "Videos", "School files"];
+      for (const label of labels) {
+        if (path.includes("/" + label + "/") || path.endsWith("/" + label)) return label;
+      }
+      const parts = (path || "").split("/").filter(Boolean);
+      return parts.length >= 2 ? parts[parts.length - 2] : "";
     }
 
-    function showFileDropdown(files) {
-      pendingFiles = files || [];
-      fileField.hidden = false;
-      showAddActions();
-      fileSelect.innerHTML = `<option value="">Choose a file…</option>` +
-        (pendingFiles.length
-          ? pendingFiles.map(file =>
-              `<option value="${escapeHtml(file.path)}">${escapeHtml(file.name)} — ${escapeHtml(niceKind(file.kind))} · ${formatSize(file.size)}</option>`
-            ).join("")
-          : `<option value="" disabled>No files in this folder</option>`);
-    }
-
-    async function openDir(path, { revealFiles = false } = {}) {
-      const url = path ? `/api/browse?path=${encodeURIComponent(path)}` : "/api/browse";
-      const res = await fetch(url);
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        logEl.textContent = err.detail || "Could not open that folder.";
-        return;
-      }
-      const data = await res.json();
-      currentPath = data.path;
-      parentPath = data.parent;
-      currentRoots = data.roots || currentRoots;
-
-      const place = matchPlace(data.path);
-      if (place) placeSelect.value = place.path;
-
-      folderField.hidden = false;
-      crumbs.textContent = friendlyPath(data.path);
-      crumbs.title = data.path;
-      showAddActions();
-
-      const folders = data.folders || [];
-      const options = [`<option value="">Choose a folder…</option>`];
-      options.push(`<option value="__here__">Use this folder (show files)</option>`);
-      if (data.parent) {
-        options.push(`<option value="__up__">↑ Go up one folder</option>`);
-      }
-      folders.forEach(folder => {
-        options.push(`<option value="${escapeHtml(folder.path)}">${escapeHtml(folder.name)}</option>`);
+    function setView(name) {
+      state.view = name;
+      document.querySelectorAll(".nav button").forEach(btn => {
+        btn.classList.toggle("active", btn.dataset.view === name);
       });
-
-      suppressFolderChange = true;
-      folderSelect.innerHTML = options.join("");
-      folderSelect.value = revealFiles ? "__here__" : "";
-      suppressFolderChange = false;
-
-      if (revealFiles) {
-        showFileDropdown(data.files || []);
-      } else {
-        hideFiles();
-        // Keep folder-add available even before a file is chosen.
-        showAddActions();
-      }
-      saveSettings();
+      document.querySelectorAll(".view").forEach(view => {
+        view.hidden = view.id !== `view-${name}`;
+      });
+      if (name === "library") loadLibrary();
+      if (name === "add") bootBrowser();
     }
 
-    placeSelect.onchange = () => {
-      const path = placeSelect.value;
-      if (!path) {
-        hideFolderAndFiles();
-        saveSettings();
-        return;
-      }
-      openDir(path, { revealFiles: false });
+    document.querySelectorAll(".nav button").forEach(btn => {
+      btn.onclick = () => setView(btn.dataset.view);
+    });
+
+    els.filterToggle.onclick = () => {
+      const open = els.filters.hidden;
+      els.filters.hidden = !open;
+      els.filterToggle.textContent = open ? "Hide filters" : "Show filters";
     };
 
-    folderSelect.onchange = () => {
-      if (suppressFolderChange) return;
-      const value = folderSelect.value;
-      if (!value) {
-        hideFiles();
-        return;
-      }
-      if (value === "__here__") {
-        fetch(`/api/browse?path=${encodeURIComponent(currentPath)}`)
-          .then(res => res.json())
-          .then(data => showFileDropdown(data.files || []))
-          .catch(() => { logEl.textContent = "Could not load files."; });
-        return;
-      }
-      if (value === "__up__") {
-        if (parentPath) openDir(parentPath, { revealFiles: false });
-        return;
-      }
-      openDir(value, { revealFiles: true });
-    };
-
-    async function loadFiles() {
-      const res = await fetch("/api/documents");
-      const data = await res.json();
-      indexedCount = data.files.length;
-      if (!indexedCount) {
-        countEl.textContent = "No files added yet";
-        readyPill.textContent = "Add files first";
-        askBtn.disabled = true;
-        filesEl.innerHTML = "";
-        return;
-      }
-      countEl.textContent = `${indexedCount} file${indexedCount === 1 ? "" : "s"} ready`;
-      readyPill.textContent = `${indexedCount} ready`;
-      askBtn.disabled = false;
-      filesEl.innerHTML = data.files.map(file =>
-        `<div title="${escapeHtml(file.path)}">${escapeHtml(file.name)}<br /><span style="color:var(--mute);font-size:0.85rem">${escapeHtml(file.path)}</span></div>`
-      ).join("");
+    function fillSelect(select, values, blankLabel, mapLabel) {
+      const cur = select.value;
+      select.innerHTML = `<option value="">${blankLabel}</option>` +
+        values.map(v => `<option value="${escapeHtml(v)}">${escapeHtml(mapLabel ? mapLabel(v) : v)}</option>`).join("");
+      if ([...select.options].some(o => o.value === cur)) select.value = cur;
     }
 
-    function setIndexing(busy) {
-      indexFilesBtn.disabled = busy;
-      indexFolderBtn.disabled = busy;
-      cancelIndexBtn.hidden = !busy;
-      cancelIndexBtn.disabled = false;
+    function updateAccessStatus(permissions) {
+      const on = !!(permissions && permissions.file_modify);
+      const status = document.querySelector("#access-status");
+      if (status) status.textContent = on
+        ? "Rename access is on — Shelf may change names when you ask."
+        : "Rename access is off.";
+    }
+
+    async function loadInfoAndFilters() {
+      const [infoRes, libRes] = await Promise.all([
+        fetch("/api/info"),
+        fetch("/api/library"),
+      ]);
+      const info = await infoRes.json();
+      const lib = await libRes.json();
+      state.indexedCount = info.indexed_files || 0;
+      state.library = lib;
+      updateAccessStatus(info.permissions || {});
+      els.ready.textContent = state.indexedCount
+        ? `${state.indexedCount} file${state.indexedCount === 1 ? "" : "s"} ready`
+        : "Add folders to get started";
+      els.searchBlurb.innerHTML = state.indexedCount
+        ? "Ask in everyday words — a name, a trip, an invoice, a year…"
+        : `<strong>Nothing to search yet.</strong> Open <em>Add</em> and choose a folder first.`;
+
+      const opts = lib.filter_options || {};
+      fillSelect(document.querySelector("#year-filter"), opts.years || [], "Any year");
+      fillSelect(document.querySelector("#country-filter"), opts.countries || [], "Anywhere");
+      fillSelect(document.querySelector("#category-filter"), opts.categories || [], "Any category", v => v);
+      fillSelect(document.querySelector("#folder-filter"), opts.folders || [], "Any folder");
+
+      if (!state.indexedCount && state.view === "search") {
+        // Keep search visible but guide people to Add.
+      }
+    }
+
+    function renderLibrary() {
+      const lib = state.library;
+      if (!lib || !lib.total) {
+        els.libraryBody.innerHTML = `<p class="hint">No files on your Shelf yet. Use Add to choose a folder.</p>`;
+        return;
+      }
+      const groups = lib[state.libGroup] || [];
+      els.libraryBody.innerHTML = groups.map(group => `
+        <div class="group">
+          <h3>${escapeHtml(group.label)} · ${group.count}</h3>
+          <div class="group-grid">
+            ${group.files.slice(0, 24).map(file => `
+              <button class="file-chip" type="button" data-path="${escapeHtml(file.path)}" data-name="${escapeHtml(file.name)}">
+                <strong>${escapeHtml(file.name)}</strong>
+                <span>${escapeHtml(file.kind_label)}${file.captured_at ? " · " + escapeHtml(file.captured_at) : ""}${file.city || file.country ? " · " + escapeHtml([file.city, file.country].filter(Boolean).join(", ")) : ""}</span>
+              </button>
+            `).join("")}
+          </div>
+        </div>
+      `).join("");
+      els.libraryBody.querySelectorAll(".file-chip").forEach(btn => {
+        btn.onclick = () => showLibraryFile(btn.dataset.path, btn.dataset.name);
+      });
+    }
+
+    async function loadLibrary() {
+      const res = await fetch("/api/library");
+      state.library = await res.json();
+      renderLibrary();
+    }
+
+    document.querySelectorAll("#lib-tabs button").forEach(btn => {
+      btn.onclick = () => {
+        state.libGroup = btn.dataset.group;
+        document.querySelectorAll("#lib-tabs button").forEach(b => b.classList.toggle("active", b === btn));
+        renderLibrary();
+      };
+    });
+
+    function showLibraryFile(path, name) {
+      setView("search");
+      els.question.value = name || path;
+      document.querySelector("#search-form").requestSubmit();
+    }
+
+    async function copyPath(path) {
+      try {
+        await navigator.clipboard.writeText(path);
+        toast("Path copied");
+      } catch {
+        toast("Could not copy");
+      }
+    }
+
+    async function showInFolder(path) {
+      try {
+        const res = await fetch(`/api/reveal?path=${encodeURIComponent(path)}`);
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "missing");
+        setView("add");
+        await openDir(data.folder, { revealFiles: true });
+        toast("Opened the original folder");
+      } catch {
+        toast("Could not open that folder");
+      }
+    }
+
+    function renderSources(hits) {
+      if (!hits.length) {
+        els.sources.innerHTML = "";
+        return;
+      }
+      els.sources.innerHTML = hits.map((hit, i) => {
+        const path = hit.path || "";
+        const name = (hit.name || path || "File").toString().split("/").pop();
+        const place = [hit.city, hit.country].filter(Boolean).join(", ");
+        const when = (hit.captured_at || "").slice(0, 10);
+        const kind = niceKind(hit.kind || "");
+        const folder = folderLabel(path);
+        const pageish = hit.ordinal != null ? `Part ${Number(hit.ordinal) + 1}` : "";
+        const citeBits = [kind, pageish, place, when, folder ? `in ${folder}` : ""].filter(Boolean);
+        const snippet = (hit.text || hit.preview || hit.question || "").toString().slice(0, 220);
+        const preview = (hit.kind === "image" && path)
+          ? `<img class="preview" src="/api/file?path=${encodeURIComponent(path)}" alt="" loading="lazy" />`
+          : "";
+        return `<article class="source">
+          <div class="source-head">
+            <h3>${i + 1}. ${escapeHtml(name)}</h3>
+            <span class="badge">Source</span>
+          </div>
+          <p class="meta">${escapeHtml(citeBits.join(" · ") || "From your files")}</p>
+          ${snippet ? `<div class="cite">${escapeHtml(snippet)}${snippet.length >= 220 ? "…" : ""}</div>` : ""}
+          ${preview}
+          <div class="actions">
+            ${path ? `<a class="btn primary" href="/api/file?path=${encodeURIComponent(path)}" target="_blank" rel="noopener">Open</a>` : ""}
+            ${path ? `<a class="btn" href="/api/file?path=${encodeURIComponent(path)}" download="${escapeHtml(name)}">Save a copy</a>` : ""}
+            ${path ? `<button class="btn" type="button" data-copy="${escapeHtml(path)}">Copy path</button>` : ""}
+            ${path ? `<button class="btn" type="button" data-reveal="${escapeHtml(path)}">Show folder</button>` : ""}
+          </div>
+        </article>`;
+      }).join("");
+      els.sources.querySelectorAll("[data-copy]").forEach(btn => {
+        btn.onclick = () => copyPath(btn.dataset.copy);
+      });
+      els.sources.querySelectorAll("[data-reveal]").forEach(btn => {
+        btn.onclick = () => showInFolder(btn.dataset.reveal);
+      });
+    }
+
+    function mbToBytes(value) {
+      if (value === "" || value == null) return null;
+      const n = Number(value);
+      if (!Number.isFinite(n) || n < 0) return null;
+      return Math.round(n * 1024 * 1024);
+    }
+
+    document.querySelector("#search-form").onsubmit = async (event) => {
+      event.preventDefault();
+      const question = els.question.value.trim();
+      if (!state.indexedCount) {
+        els.answer.className = "answer muted";
+        els.answer.textContent = "Add a folder first (open the Add tab), then search.";
+        els.sources.innerHTML = "";
+        setView("add");
+        return;
+      }
+      if (!question) {
+        els.answer.className = "answer muted";
+        els.answer.textContent = "Type what you are looking for.";
+        return;
+      }
+      const askBtn = document.querySelector("#ask-btn");
+      askBtn.disabled = true;
+      els.answer.className = "answer muted";
+      els.answer.textContent = "Looking through your files…";
+      els.sources.innerHTML = "";
+      const body = {
+        question,
+        mode: "local",
+        session_id: ensureSession(),
+        kind: document.querySelector("#kind-filter").value || "any",
+        year: document.querySelector("#year-filter").value || "",
+        country: document.querySelector("#country-filter").value || "",
+        category: document.querySelector("#category-filter").value || "",
+        folder: document.querySelector("#folder-filter").value || "",
+        date_from: document.querySelector("#date-from").value || null,
+        date_to: document.querySelector("#date-to").value || null,
+        size_min: mbToBytes(document.querySelector("#size-min").value),
+        size_max: mbToBytes(document.querySelector("#size-max").value),
+      };
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 45000);
+      try {
+        const res = await fetch("/api/query", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: JSON.stringify(body),
+        });
+        clearTimeout(timer);
+        askBtn.disabled = false;
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          els.answer.className = "answer";
+          els.answer.textContent = err.detail || "Something went wrong while searching.";
+          return;
+        }
+        const data = await res.json();
+        ensureSession(data.session_id);
+        const hits = data.sources || [];
+        const answerText = data.answer || (
+          hits.length ? "Here are the best matches from your files." : "I couldn’t find a matching file."
+        );
+        els.answer.className = "answer";
+        state.renamePlan = data.rename_plan || [];
+        if (data.needs_access) {
+          els.answer.style.whiteSpace = "normal";
+          els.answer.innerHTML = `
+            <div>${escapeHtml(answerText)}</div>
+            <div class="access-box" style="display:block;margin-top:14px;padding-top:14px;border-top:1px solid #d7e6dd">
+              <p style="margin:0 0 12px;color:var(--mute);font-size:0.92rem">
+                Shelf only changes names if you say yes. You can turn this off later in Add.
+              </p>
+              <div class="actions">
+                <button class="btn primary" type="button" id="allow-access-btn">Allow access</button>
+                <button class="btn" type="button" id="deny-access-btn">Not now</button>
+              </div>
+            </div>`;
+          bindAccessButtons();
+          els.sources.innerHTML = "";
+          return;
+        }
+        if (data.needs_confirm && state.renamePlan.length) {
+          els.answer.style.whiteSpace = "pre-wrap";
+          els.answer.innerHTML = `
+            <div style="white-space:pre-wrap">${escapeHtml(answerText)}</div>
+            <div class="actions" style="margin-top:14px">
+              <button class="btn primary" type="button" id="apply-rename-btn">Rename now</button>
+              <button class="btn" type="button" id="cancel-rename-btn">Cancel</button>
+            </div>`;
+          bindRenameButtons();
+          renderSources(hits);
+          return;
+        }
+        els.answer.style.whiteSpace = "pre-wrap";
+        els.answer.textContent = answerText;
+        if (!hits.length) {
+          els.sources.innerHTML = "";
+          return;
+        }
+        renderSources(hits);
+      } catch (err) {
+        clearTimeout(timer);
+        askBtn.disabled = false;
+        els.answer.className = "answer";
+        els.answer.textContent = err.name === "AbortError"
+          ? "That search took too long. Try a simpler question."
+          : "Could not reach Shelf. Is it still running?";
+      }
+    };
+
+    function updateProgress(job) {
+      const p = job.progress || {};
+      const discovered = Number(p.discovered || 0);
+      const processed = Number(p.processed || 0);
+      const pending = Number(p.pending || 0);
+      const failed = Number(p.failed || 0);
+      els.mDiscovered.textContent = discovered;
+      els.mProcessed.textContent = processed;
+      els.mPending.textContent = pending;
+      els.mFailed.textContent = failed;
+      const pct = discovered ? Math.min(100, Math.round((processed / discovered) * 100)) : 0;
+      els.progressBar.style.width = `${pct}%`;
+      const lines = job.log || [];
+      const last = lines[lines.length - 1] || "";
+      els.progressMsg.textContent = last
+        .replace(/^Reading /, "Adding ")
+        .replace(/^Selected /, "Preparing ")
+        .replace(/^Found (\d+) supported files.*/, "Found $1 files")
+        .replace(/^Starting…$/, "Starting…")
+        .replace(/^Paused\. Resume when you are ready\.$/, "Paused — press Resume to continue.")
+        .replace(/^Resumed\.$/, "Continuing…")
+        || "Working…";
+      state.paused = !!job.pause;
+      els.pauseBtn.hidden = state.paused;
+      els.resumeBtn.hidden = !state.paused;
+      els.progressTitle.textContent = state.paused ? "Paused" : "Adding files…";
     }
 
     async function pollJob() {
       const res = await fetch("/api/job");
       const job = await res.json();
-      const lines = job.log || [];
-      const last = lines[lines.length - 1] || "Ready when you are.";
-      let nice = last
-        .replace(/^Reading /, "Adding ")
-        .replace(/^Selected /, "Preparing ")
-        .replace(/^Found (\d+) supported files.*/, "Found $1 files in this folder")
-        .replace(/^Stopped at (\d+) files.*/, "Stopping at $1 files for now")
-        .replace(/^Done\. Indexed (\d+), unchanged (\d+), failed (\d+)\.?/, (_, a, b, c) => {
-          const parts = [];
-          if (Number(a)) parts.push(`added ${a}`);
-          if (Number(b)) parts.push(`${b} already there`);
-          if (Number(c)) parts.push(`${c} skipped`);
-          return parts.length ? `Finished — ${parts.join(", ")}.` : "Finished.";
-        })
-        .replace(/^Stopped early\. Indexed (\d+), unchanged (\d+), failed (\d+)\.?/, "Stopped. Some files were added.")
-        .replace(/^Starting index$/, "Starting…")
-        .replace(/^Indexing stopped\. You can add files again\.$/, "Stopped. You can add files again.");
-      if (job.state === "running") {
-        logEl.textContent = `Still adding files — ${nice} (tap Stop if you want to do something else)`;
-      } else {
-        logEl.textContent = nice;
+      const running = job.state === "running";
+      els.progress.hidden = !(running || job.state === "done" || job.state === "cancelled" || job.state === "error");
+      if (running) {
+        updateProgress(job);
+        els.addLog.textContent = els.progressMsg.textContent;
+        return;
       }
-      setIndexing(job.state === "running");
-      if (job.state === "running") return;
-      clearInterval(poll);
-      poll = null;
-      await loadFiles();
+      if (els.progress.hidden === false) {
+        updateProgress(job);
+        if (job.state === "done") {
+          els.progressTitle.textContent = "Finished adding";
+          els.progressMsg.textContent = "Your files are ready to search.";
+        } else if (job.state === "cancelled") {
+          els.progressTitle.textContent = "Stopped";
+        } else if (job.state === "error") {
+          els.progressTitle.textContent = "Something went wrong";
+          els.progressMsg.textContent = job.error || "Please try again.";
+        }
+        setTimeout(() => {
+          if (state.poll == null) els.progress.hidden = job.state === "running" ? false : true;
+        }, 3500);
+      }
+      if (state.poll) {
+        clearInterval(state.poll);
+        state.poll = null;
+      }
+      await loadInfoAndFilters();
+      if (state.view === "library") renderLibrary();
     }
 
     async function startIndex(body) {
-      saveSettings();
-      setIndexing(true);
-      logEl.textContent = "Adding to your shelf…";
+      els.addLog.textContent = "Starting…";
+      els.progress.hidden = false;
       const res = await fetch("/api/index", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -773,205 +983,282 @@
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        logEl.textContent = err.detail || "Could not add those files.";
-        setIndexing(false);
+        els.addLog.textContent = err.detail || "Could not add those files.";
         return;
       }
-      if (poll) clearInterval(poll);
-      poll = setInterval(pollJob, 700);
+      if (state.poll) clearInterval(state.poll);
+      state.poll = setInterval(pollJob, 700);
       pollJob();
     }
 
-    indexFilesBtn.onclick = () => {
-      const path = fileSelect.value;
+    els.pauseBtn.onclick = async () => {
+      await fetch("/api/index/pause", { method: "POST" });
+      pollJob();
+    };
+    els.resumeBtn.onclick = async () => {
+      await fetch("/api/index/resume", { method: "POST" });
+      pollJob();
+    };
+    els.cancelBtn.onclick = async () => {
+      els.cancelBtn.disabled = true;
+      await fetch("/api/index/cancel", { method: "POST" });
+      els.cancelBtn.disabled = false;
+      pollJob();
+    };
+
+    function fillPlaces() {
+      els.placeSelect.innerHTML = `<option value="">Choose a place…</option>` +
+        state.roots.map(root => `<option value="${escapeHtml(root.path)}">${escapeHtml(root.label)}</option>`).join("");
+    }
+
+    function matchPlace(path) {
+      let best = null;
+      state.roots.forEach(root => {
+        if (path === root.path || (path || "").startsWith(root.path + "/")) {
+          if (!best || root.path.length > best.path.length) best = root;
+        }
+      });
+      return best;
+    }
+
+    async function openDir(path, { revealFiles = false } = {}) {
+      const url = path ? `/api/browse?path=${encodeURIComponent(path)}` : "/api/browse";
+      const res = await fetch(url);
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        els.addLog.textContent = err.detail || "Could not open that folder.";
+        return;
+      }
+      const data = await res.json();
+      state.currentPath = data.path;
+      state.parentPath = data.parent;
+      state.roots = data.roots || state.roots;
+      const place = matchPlace(data.path);
+      if (place) els.placeSelect.value = place.path;
+      els.folderField.hidden = false;
+      els.crumbs.textContent = friendlyPath(data.path);
+      els.addActions.hidden = false;
+
+      const folders = data.folders || [];
+      const options = [`<option value="">Choose a folder…</option>`];
+      options.push(`<option value="__here__">Use this folder</option>`);
+      if (data.parent) options.push(`<option value="__up__">↑ Go up one folder</option>`);
+      folders.forEach(folder => {
+        options.push(`<option value="${escapeHtml(folder.path)}">${escapeHtml(folder.name)}</option>`);
+      });
+      state.suppressFolderChange = true;
+      els.folderSelect.innerHTML = options.join("");
+      els.folderSelect.value = revealFiles ? "__here__" : "";
+      state.suppressFolderChange = false;
+
+      if (revealFiles) {
+        state.pendingFiles = data.files || [];
+        els.fileField.hidden = false;
+        els.fileSelect.innerHTML = `<option value="">Whole folder</option>` +
+          state.pendingFiles.map(file =>
+            `<option value="${escapeHtml(file.path)}">${escapeHtml(file.name)} — ${escapeHtml(niceKind(file.kind))}</option>`
+          ).join("");
+      } else {
+        els.fileField.hidden = true;
+        els.fileSelect.innerHTML = `<option value="">Whole folder</option>`;
+        state.pendingFiles = [];
+      }
+    }
+
+    els.placeSelect.onchange = () => {
+      const path = els.placeSelect.value;
       if (!path) {
-        logEl.textContent = "Choose a file from the dropdown first.";
+        state.currentPath = "";
+        els.folderField.hidden = true;
+        els.fileField.hidden = true;
+        els.addActions.hidden = true;
+        return;
+      }
+      openDir(path, { revealFiles: false });
+    };
+
+    els.folderSelect.onchange = () => {
+      if (state.suppressFolderChange) return;
+      const value = els.folderSelect.value;
+      if (!value) return;
+      if (value === "__here__") {
+        openDir(state.currentPath, { revealFiles: true });
+        return;
+      }
+      if (value === "__up__") {
+        if (state.parentPath) openDir(state.parentPath, { revealFiles: false });
+        return;
+      }
+      openDir(value, { revealFiles: true });
+    };
+
+    document.querySelector("#index-folder-btn").onclick = () => {
+      if (!state.currentPath) {
+        els.addLog.textContent = "Choose a place and folder first.";
+        return;
+      }
+      const ok = window.confirm(`Add files from this folder?\n\n${state.currentPath}\n\nShelf will prepare up to 80 files. Your originals stay put.`);
+      if (!ok) return;
+      startIndex({ path: state.currentPath, max_files: 80 });
+    };
+
+    document.querySelector("#index-file-btn").onclick = () => {
+      const path = els.fileSelect.value;
+      if (!path) {
+        els.addLog.textContent = "Choose one file, or use Add this folder.";
         return;
       }
       startIndex({ paths: [path] });
     };
 
-    indexFolderBtn.onclick = () => {
-      if (!currentPath) {
-        logEl.textContent = "Choose a place/folder first.";
-        return;
-      }
-      const ok = window.confirm(
-        `Add files from this folder?\n\n${currentPath}\n\nShelf will index up to 80 supported files. This can take a while.`
-      );
-      if (!ok) return;
-      startIndex({ path: currentPath, max_files: 80 });
-    };
-
-    cancelIndexBtn.onclick = async () => {
-      cancelIndexBtn.disabled = true;
-      logEl.textContent = "Stopping indexing…";
-      try {
-        await fetch("/api/index/cancel", { method: "POST" });
-      } catch (err) {
-        logEl.textContent = "Could not stop indexing.";
-        cancelIndexBtn.disabled = false;
+    document.querySelector("#exclusions-toggle").onclick = async () => {
+      const open = els.exclusions.hidden;
+      els.exclusions.hidden = !open;
+      if (open) {
+        const res = await fetch("/api/crawl/config");
+        const data = await res.json();
+        els.excludeDirs.value = (data.exclude_dirs || []).join("\n");
       }
     };
 
-    clearBtn.onclick = async () => {
-      const ok = window.confirm(
-        "Clear everything Shelf has indexed?\n\nThis removes the search cache only. Your real files on disk stay untouched."
-      );
-      if (!ok) return;
-      clearBtn.disabled = true;
-      try {
-        const res = await fetch("/api/clear", { method: "POST" });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          logEl.textContent = data.detail || "Could not clear.";
-          return;
-        }
-        localStorage.removeItem("local-files-ui");
-        hideFolderAndFiles();
-        placeSelect.value = "";
-        answerEl.className = "answer empty";
-        answerEl.textContent = "Your answer will show up here.";
-        sourcesEl.innerHTML = "";
-        statusEl.innerHTML = "";
-        document.querySelector("#question").value = "";
-        logEl.textContent = "Cleared. Add files to start again.";
-        await loadFiles();
-      } catch (err) {
-        logEl.textContent = "Could not clear.";
-      } finally {
-        clearBtn.disabled = false;
-      }
+    document.querySelector("#save-exclusions").onclick = async () => {
+      const dirs = els.excludeDirs.value.split(/\n+/).map(s => s.trim()).filter(Boolean);
+      const res = await fetch("/api/crawl/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ exclude_dirs: dirs }),
+      });
+      if (res.ok) toast("Skip list saved");
+      else toast("Could not save");
     };
 
-    const kindFilter = document.querySelector("#kind-filter");
-    const yearFilter = document.querySelector("#year-filter");
-    const thisYear = new Date().getFullYear();
-    for (let y = thisYear; y >= thisYear - 15; y -= 1) {
-      const opt = document.createElement("option");
-      opt.value = String(y);
-      opt.textContent = String(y);
-      yearFilter.appendChild(opt);
+    function bindAccessButtons() {
+      const allowBtn = document.querySelector("#allow-access-btn");
+      const denyBtn = document.querySelector("#deny-access-btn");
+      if (allowBtn) {
+        allowBtn.onclick = async () => {
+          const res = await fetch("/api/permissions", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ file_modify: true }),
+          });
+          if (!res.ok) {
+            toast("Could not save permission");
+            return;
+          }
+          const data = await res.json();
+          updateAccessStatus(data);
+          toast("Access allowed");
+          document.querySelector("#search-form").requestSubmit();
+        };
+      }
+      if (denyBtn) {
+        denyBtn.onclick = async () => {
+          const res = await fetch("/api/permissions", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ file_modify: false, asked_file_modify: true }),
+          });
+          const data = await res.json().catch(() => ({}));
+          updateAccessStatus(data);
+          els.answer.className = "answer";
+          els.answer.textContent = "Okay — I’ll keep searching only, and won’t rename or move files.";
+          toast("Kept search-only");
+        };
+      }
     }
 
-    askBtn.onclick = async () => {
-      const question = document.querySelector("#question").value.trim();
-      if (!indexedCount) {
-        answerEl.className = "answer empty";
-        answerEl.textContent = "Add files above first, then ask.";
-        return;
-      }
-      if (!question) {
-        answerEl.className = "answer empty";
-        answerEl.textContent = "Type a question first.";
-        return;
-      }
-      saveSettings();
-      askBtn.disabled = true;
-      statusEl.innerHTML = "";
-      answerEl.className = "answer empty";
-      answerEl.textContent = "Searching your files…";
-      sourcesEl.innerHTML = "";
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 45000);
-      let res;
-      try {
-        // Local mode first so Find never hangs waiting on Gemini.
-        res = await fetch("/api/query", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          signal: controller.signal,
-          body: JSON.stringify({
-            question,
-            mode: "local",
-            kind: kindFilter.value || "any",
-            country: "",
-            city: "",
-            year: yearFilter.value || "",
-          }),
-        });
-      } catch (err) {
-        clearTimeout(timer);
-        askBtn.disabled = false;
-        answerEl.className = "answer";
-        answerEl.textContent = err.name === "AbortError"
-          ? "That search took too long. Try again with fewer files added, or a simpler question."
-          : "Could not reach Shelf. Is it still running?";
-        return;
-      }
-      clearTimeout(timer);
-      askBtn.disabled = false;
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        answerEl.className = "answer";
-        answerEl.textContent = err.detail || "Something went wrong while searching.";
-        return;
-      }
-      const data = await res.json();
-      answerEl.className = "answer";
-      if (data.abstained || !(data.sources || []).length) {
-        answerEl.textContent = data.answer || "I couldn’t find a matching file. Try different words, or add more files above.";
-        sourcesEl.innerHTML = "";
-        return;
-      }
-      answerEl.textContent = data.answer || "Here are the best matches.";
-      sourcesEl.innerHTML = (data.sources || []).map((hit, i) => {
-        const path = hit.path || "";
-        const name = (hit.name || path || hit.entry_id || "File").toString().split("/").pop();
-        const place = [hit.city, hit.country].filter(Boolean).join(", ");
-        const when = (hit.captured_at || "").slice(0, 10);
-        const kind = niceKind(hit.kind || "");
-        const folderLabel = (() => {
-          if (!path) return "";
-          const labels = ["Downloads", "Documents", "Desktop", "Pictures", "Videos", "School files"];
-          for (const label of labels) {
-            if (path.includes("/" + label + "/") || path.endsWith("/" + label)) return label;
+    function bindRenameButtons() {
+      const applyBtn = document.querySelector("#apply-rename-btn");
+      const cancelBtn = document.querySelector("#cancel-rename-btn");
+      if (applyBtn) {
+        applyBtn.onclick = async () => {
+          applyBtn.disabled = true;
+          const res = await fetch("/api/files/rename", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              confirm: true,
+              session_id: ensureSession(),
+              items: state.renamePlan,
+            }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            els.answer.textContent = data.detail || "Could not rename.";
+            applyBtn.disabled = false;
+            return;
           }
-          const parts = path.split("/").filter(Boolean);
-          return parts.length >= 2 ? parts[parts.length - 2] : "";
-        })();
-        const metaBits = [kind, place, when].filter(Boolean);
-        const meta = metaBits.length ? metaBits.join(" · ") : "From your files";
-        const where = folderLabel
-          ? `<div class="location">In your <strong>${escapeHtml(folderLabel)}</strong> folder</div>`
-          : "";
-        const pathTiny = path
-          ? `<div class="path-tiny">${escapeHtml(friendlyPath(path))}</div>`
-          : "";
-        const open = path
-          ? `<div class="links">
-               <a href="/api/file?path=${encodeURIComponent(path)}" target="_blank" rel="noopener">Open</a>
-               <a class="secondary" href="/api/file?path=${encodeURIComponent(path)}" download="${escapeHtml(name)}">Save a copy</a>
-             </div>`
-          : "";
-        const preview = (hit.kind === "image" && path)
-          ? `<img class="preview" src="/api/file?path=${encodeURIComponent(path)}" alt="" loading="lazy" />`
-          : "";
-        return `<article class="hit" style="animation-delay:${i * 40}ms">
-          <h3>${escapeHtml(name)}</h3>
-          <div class="meta">${escapeHtml(meta)}</div>
-          ${where}
-          ${pathTiny}
-          ${preview}
-          ${open}
-        </article>`;
-      }).join("");
+          const applied = data.applied || [];
+          const failed = data.failed || [];
+          const lines = applied.length ? ["Done — renamed:"] : ["Nothing was renamed."];
+          applied.forEach(item => lines.push(`• ${item.old_name} → ${item.new_name}`));
+          if (failed.length) {
+            lines.push("Could not rename:");
+            failed.forEach(item => lines.push(`• ${item.error}`));
+          }
+          els.answer.style.whiteSpace = "pre-wrap";
+          els.answer.textContent = lines.join("\n");
+          state.renamePlan = [];
+          els.sources.innerHTML = "";
+          toast(applied.length ? "Renamed" : "Rename failed");
+          await loadInfoAndFilters();
+        };
+      }
+      if (cancelBtn) {
+        cancelBtn.onclick = () => {
+          state.renamePlan = [];
+          els.answer.textContent = "Okay — cancelled. No files were renamed.";
+          els.sources.innerHTML = "";
+          toast("Cancelled");
+        };
+      }
+    }
+
+    document.querySelector("#revoke-access-btn").onclick = async () => {
+      const res = await fetch("/api/permissions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ file_modify: false }),
+      });
+      const data = await res.json().catch(() => ({}));
+      updateAccessStatus(data);
+      toast("Rename access turned off");
+    };
+
+    document.querySelector("#clear-btn").onclick = async () => {
+      const ok = window.confirm("Clear Shelf’s search list?\n\nYour real files on this computer stay untouched.");
+      if (!ok) return;
+      const res = await fetch("/api/clear", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        els.addLog.textContent = data.detail || "Could not clear.";
+        return;
+      }
+      els.answer.className = "answer muted";
+      els.answer.textContent = "Results will show up here.";
+      els.sources.innerHTML = "";
+      els.question.value = "";
+      els.addLog.textContent = "Cleared. Add a folder to start again.";
+      await loadInfoAndFilters();
+      if (state.view === "library") renderLibrary();
+      toast("Cleared");
     };
 
     async function bootBrowser() {
-      hideFolderAndFiles();
       try {
         const res = await fetch("/api/browse/roots");
         const data = await res.json();
-        currentRoots = data.roots || [];
+        state.roots = data.roots || [];
         fillPlaces();
-        // Start with place only — never auto-show folders or files.
-      } catch (err) {
-        placeSelect.innerHTML = `<option value="">Could not load places</option>`;
+      } catch {
+        els.placeSelect.innerHTML = `<option value="">Could not load places</option>`;
       }
+      const cfg = await fetch("/api/crawl/config").then(r => r.json()).catch(() => null);
+      if (cfg) els.excludeDirs.value = (cfg.exclude_dirs || []).join("\n");
     }
 
-    loadFiles();
+    loadInfoAndFilters();
     pollJob();
     bootBrowser();
   </script>
