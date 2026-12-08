@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from local_rag.place import parse_trip_query
@@ -47,10 +48,18 @@ def explain_hit(question: str, hit: dict) -> list[str]:
     elif kind in {"pdf", "docx", "pptx", "xlsx", "text"}:
         reasons.append("Document")
 
-    # Keyword overlap for distinctive terms
-    for token in ("samrawit", "addis", "ethiopia", "invoice", "receipt", "cv", "hotel", "dubai"):
-        if token in q_l and (token in text or token in path_l):
+    # Keyword overlap: pull distinctive tokens from the query itself (not a fixed demo list).
+    stop = {
+        "the", "and", "for", "with", "from", "that", "this", "have", "what", "when", "where",
+        "your", "you", "my", "find", "show", "about", "files", "file", "please", "into",
+    }
+    for token in re.findall(r"[a-z0-9]{4,}", q_l):
+        if token in stop:
+            continue
+        if token in text or token in path_l:
             reasons.append(f"Mentions “{token}”")
+            if len([r for r in reasons if r.startswith("Mentions")]) >= 3:
+                break
 
     if hit.get("source_type") == "related":
         for r in hit.get("match_reasons") or []:

@@ -36,19 +36,23 @@ def ask_verified(
     question: str,
     k: int = 5,
     session_id: str | None = None,
+    chat_id: str | None = None,
     kind: str | None = None,
     country: str | None = None,
     year: str | None = None,
     city: str | None = None,
+    allowed_paths: set[str] | None = None,
 ) -> dict:
     return retrieve_verified(
         question,
         session_id=session_id,
+        chat_id=chat_id,
         k=k,
         kind=kind,
         country=country,
         year=year,
         city=city,
+        allowed_paths=allowed_paths,
     )
 
 

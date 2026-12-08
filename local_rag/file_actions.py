@@ -1,4 +1,8 @@
-"""Permission-gated file rename helpers. Only renames; never deletes."""
+"""Permission-gated file organization helpers (Advanced access).
+
+Rename is implemented today. Move, copy, create-folder, and arrange share the
+same Advanced access (file_modify) gate. Never deletes.
+"""
 
 from __future__ import annotations
 
@@ -118,8 +122,9 @@ def _infer_content_slug(filename: str) -> str:
     for pattern, slug in CONTENT_RULES:
         if pattern.search(stem) or pattern.search(filename):
             return slug
-    # Fallback: last meaningful token of the stem.
-    parts = [p for p in re.split(r"[_\-\s.]+", stem) if p and p.lower() not in {"samrawit", "kahsay", "copy", "final"}]
+    # Fallback: last meaningful token of the stem (skip filler words only).
+    filler = {"copy", "final", "new", "old", "edited", "scan", "img", "image", "photo", "file", "document"}
+    parts = [p for p in re.split(r"[_\-\s.]+", stem) if p and p.lower() not in filler]
     if not parts:
         return "file"
     return _slug(parts[-1])[:24] or "file"
@@ -129,7 +134,7 @@ _STYLE_WORDS = {"name", "content", "type", "format", "form", "pattern", "file", 
 
 
 def _example_person_and_content(query: str) -> tuple[str | None, str | None]:
-    """From 'like samrawit_recommendation' → ('samrawit', 'recommendation')."""
+    """From 'like alex_invoice' → ('alex', 'invoice')."""
     q = query or ""
     # Prefer explicit examples after "like" / "e.g."
     for m in re.finditer(
@@ -260,7 +265,7 @@ def _parse_explicit_pairs(query: str, files: list[dict]) -> list[RenameOp]:
 
 
 def _parse_name_content_batch(query: str, files: list[dict]) -> list[RenameOp]:
-    """Rename to person_content.ext — e.g. samrawit_recommendation.pdf"""
+    """Rename to person_content.ext using a user-given example pattern."""
     if not (_is_name_content_style(query) or _folder_hint(query)):
         # Still allow if query has rename + folder + like example
         if not re.search(r"\brename\b", query or "", re.I):
@@ -306,7 +311,7 @@ def _parse_name_content_batch(query: str, files: list[dict]) -> list[RenameOp]:
 
 
 def _parse_pattern_batch(query: str, files: list[dict]) -> list[RenameOp]:
-    """Numbered prefix pattern: Addis_Tour_01.png"""
+    """Numbered prefix pattern from user text (prefix_01.ext)."""
     q = query.strip()
     stem = None
     pattern_match = re.search(
@@ -359,8 +364,15 @@ def is_confirm(query: str) -> bool:
 
 
 def looks_like_rename_instruction(query: str) -> bool:
+    """True for rename / organize follow-ups that should stay on the file-action path."""
     q = query or ""
-    if re.search(r"\b(rename|renaming|change (the )?names?|naming pattern|same form|content type)\b", q, re.I):
+    if re.search(
+        r"\b(rename|renaming|move|moving|copy|copying|arrange|arranging|"
+        r"organize|organising|organizing|create folder|make folder|"
+        r"change (the )?names?|naming pattern|same form|content type)\b",
+        q,
+        re.I,
+    ):
         return True
     if FILENAME_TOKEN.search(q) and re.search(r"\b(to|as|->)\b", q, re.I):
         return True
@@ -381,11 +393,35 @@ def plan_renames(query: str) -> list[RenameOp]:
     return _parse_pattern_batch(query, files)
 
 
+def _rename_help_tips() -> str:
+    """Build coaching tips from the user's indexed files (no hardcoded demos)."""
+    files = _indexed_files()
+    if not files:
+        return (
+            "Add some files first, then try:\n"
+            "• rename oldname.pdf to newname.pdf\n"
+            "• files in <folder>, rename like firstname_doctype"
+        )
+    sample = files[0]
+    name = sample.get("name") or "file.pdf"
+    stem = Path(name).stem
+    # Suggest a content-style name from the sample itself.
+    person = re.split(r"[_\-\s]", stem)[0] or "name"
+    content = _infer_content_slug(name)
+    folder = Path(sample.get("path") or "").parent.name or "that folder"
+    return (
+        "Try something like:\n"
+        f"• rename {name} to {_slug(person)}_{content}{Path(name).suffix.lower() or '.pdf'}\n"
+        f"• files in {folder}, rename like {_slug(person)}_{content}\n"
+        "Then I’ll list the new names for you to confirm."
+    )
+
+
 def apply_renames(ops: list[RenameOp]) -> dict:
     if not can_modify_files():
         return {
             "ok": False,
-            "error": "Rename access is off. Allow access first.",
+            "error": "Advanced access is off. Turn on Advanced access first.",
             "applied": [],
             "failed": [],
         }
@@ -429,8 +465,9 @@ def handle_rename_query(query: str, *, session_id: str | None = None) -> dict:
         return {
             "intent": "needs_file_access",
             "answer": (
-                "I can help rename files, but only with your permission. "
-                "Allow access to change file names?"
+                "I can help with that, but it needs Advanced access first. "
+                "Advanced access covers renaming, moving, copying, creating folders, "
+                "and arranging files or folders when you ask. It does not delete anything."
             ),
             "needs_access": True,
             "access_kind": "file_modify",
@@ -443,13 +480,10 @@ def handle_rename_query(query: str, *, session_id: str | None = None) -> dict:
     if is_confirm(query):
         pending = get_pending(session_id)
         if not pending:
+            tip = _rename_help_tips()
             return {
                 "intent": "file_rename",
-                "answer": (
-                    "There’s nothing waiting to rename. Try:\n"
-                    "• the files in School files, rename them like samrawit_recommendation\n"
-                    "• rename sample-invoice.pdf to Invoice_Sample_2024.pdf"
-                ),
+                "answer": "There’s nothing waiting to rename.\n" + tip,
                 "abstained": True,
                 "sources": [],
                 "rename_plan": [],
@@ -487,17 +521,9 @@ def handle_rename_query(query: str, *, session_id: str | None = None) -> dict:
 
     ops = plan_renames(query)
     if not ops:
-        school = [f for f in _indexed_files() if "school" in (f.get("path") or "").lower()]
-        sample = (school or _indexed_files())[:3]
-        tip = sample[0]["name"] if sample else "Samrawit_kahsay-CV.pdf"
         return {
             "intent": "file_rename",
-            "answer": (
-                "I couldn’t build a rename plan from that. Try:\n"
-                f"• files in School files, rename like samrawit_recommendation\n"
-                f"• rename {tip} to samrawit_cv.pdf\n"
-                "Then I’ll list the new names for you to confirm."
-            ),
+            "answer": "I couldn’t build a file-change plan from that.\n" + _rename_help_tips(),
             "abstained": True,
             "sources": [],
             "rename_plan": [],
@@ -505,12 +531,12 @@ def handle_rename_query(query: str, *, session_id: str | None = None) -> dict:
         }
 
     set_pending(session_id, ops)
-    lines = ["Here’s the rename plan for those files:"]
+    lines = ["Here’s the planned change for those files:"]
     for i, op in enumerate(ops[:20], start=1):
         lines.append(f"{i}. {op.old_name} → {op.new_name}")
     if len(ops) > 20:
         lines.append(f"…and {len(ops) - 20} more")
-    lines.append("Say “yes” or press Rename now to apply.")
+    lines.append("Say “yes” or press Apply changes to continue.")
     return {
         "intent": "file_rename",
         "answer": "\n".join(lines),
@@ -522,7 +548,7 @@ def handle_rename_query(query: str, *, session_id: str | None = None) -> dict:
                 "kind": None,
                 "text": f"Will become: {op.new_name}",
                 "source_type": "document",
-                "match_reasons": ["Rename plan"],
+                "match_reasons": ["File change plan"],
             }
             for op in ops[:8]
         ],

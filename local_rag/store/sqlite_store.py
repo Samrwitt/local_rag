@@ -6,6 +6,7 @@ import json
 import re
 import sqlite3
 import time
+import uuid
 from pathlib import Path
 
 import numpy as np
@@ -75,6 +76,28 @@ def connect() -> sqlite3.Connection:
             created_at REAL,
             updated_at REAL
         );
+        CREATE TABLE IF NOT EXISTS chats (
+            id TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            created_at REAL NOT NULL,
+            updated_at REAL NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS chat_messages (
+            id INTEGER PRIMARY KEY,
+            chat_id TEXT NOT NULL,
+            role TEXT NOT NULL,
+            content TEXT NOT NULL,
+            meta_json TEXT,
+            created_at REAL NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS chat_files (
+            chat_id TEXT NOT NULL,
+            path TEXT NOT NULL,
+            attached_at REAL NOT NULL,
+            PRIMARY KEY (chat_id, path)
+        );
+        CREATE INDEX IF NOT EXISTS idx_chat_messages_chat ON chat_messages(chat_id, id);
+        CREATE INDEX IF NOT EXISTS idx_chat_files_path ON chat_files(path);
         """
     )
     _ensure_columns(
@@ -279,10 +302,127 @@ def upsert(record: dict, chunks: list[dict]) -> None:
     replace_file(record, chunks)
 
 
+def register_stub(record: dict) -> None:
+    """Insert/update filesystem metadata without wiping existing chunks."""
+    payload = {
+        "path": record["path"],
+        "name": record.get("name") or Path(record["path"]).name,
+        "kind": record.get("kind") or "other",
+        "fingerprint": record.get("fingerprint"),
+        "captured_at": record.get("captured_at"),
+        "time_source": record.get("time_source"),
+        "country": record.get("country"),
+        "city": record.get("city"),
+        "language": record.get("language"),
+        "roles": record.get("roles"),
+        "place_source": record.get("place_source"),
+        "lat": record.get("lat"),
+        "lon": record.get("lon"),
+        "chars": record.get("chars") or 0,
+        "ocr_used": record.get("ocr_used") or 0,
+        "warning": record.get("warning") or "",
+        "preview": record.get("preview") or "",
+        "content_hash": record.get("content_hash"),
+        "enrichment_json": record.get("enrichment_json"),
+        "device": record.get("device"),
+        "duration": record.get("duration"),
+        "clip_vector": record.get("clip_vector"),
+        "size": record.get("size"),
+        "mtime_ns": record.get("mtime_ns"),
+        "inode": record.get("inode"),
+        "status": record.get("status") or "discovered",
+        "category": record.get("category"),
+    }
+    with connect() as conn:
+        existing = conn.execute(
+            "SELECT path, fingerprint, status FROM files WHERE path = ?",
+            (payload["path"],),
+        ).fetchone()
+        if existing and existing["fingerprint"] and existing["status"] not in {
+            "discovered",
+            "error",
+            "missing",
+            "metadata_only",
+        }:
+            # Keep richer indexed row; only refresh size/mtime/status when stubbing.
+            conn.execute(
+                """
+                UPDATE files SET size = COALESCE(?, size), mtime_ns = COALESCE(?, mtime_ns),
+                    inode = COALESCE(?, inode), name = COALESCE(?, name)
+                WHERE path = ?
+                """,
+                (payload["size"], payload["mtime_ns"], payload["inode"], payload["name"], payload["path"]),
+            )
+        else:
+            conn.execute(
+                """
+                INSERT INTO files(
+                    path, name, kind, fingerprint, captured_at, time_source, country, city, language, roles,
+                    place_source, lat, lon, chars, ocr_used, warning, preview, content_hash, enrichment_json,
+                    device, duration, clip_vector, size, mtime_ns, inode, status, category
+                )
+                VALUES (
+                    :path, :name, :kind, :fingerprint, :captured_at, :time_source, :country, :city, :language, :roles,
+                    :place_source, :lat, :lon, :chars, :ocr_used, :warning, :preview, :content_hash, :enrichment_json,
+                    :device, :duration, :clip_vector, :size, :mtime_ns, :inode, :status, :category
+                )
+                ON CONFLICT(path) DO UPDATE SET
+                    name=excluded.name,
+                    kind=excluded.kind,
+                    warning=excluded.warning,
+                    preview=COALESCE(excluded.preview, files.preview),
+                    size=excluded.size,
+                    mtime_ns=excluded.mtime_ns,
+                    inode=excluded.inode,
+                    status=excluded.status,
+                    category=COALESCE(excluded.category, files.category)
+                """,
+                payload,
+            )
+        conn.commit()
+
+
+def record_file_error(path: str, reason: str) -> None:
+    with connect() as conn:
+        conn.execute(
+            """
+            UPDATE files SET status = 'error', warning = ?
+            WHERE path = ?
+            """,
+            (reason[:2000], path),
+        )
+        # Ensure a row exists even if register never ran.
+        if conn.total_changes == 0:
+            name = Path(path).name
+            conn.execute(
+                """
+                INSERT INTO files(path, name, kind, status, warning, preview)
+                VALUES (?, ?, 'other', 'error', ?, ?)
+                """,
+                (path, name, reason[:2000], reason[:280]),
+            )
+        conn.commit()
+
+
 def mark_file_status(path: str, status: str) -> None:
     with connect() as conn:
         conn.execute("UPDATE files SET status = ? WHERE path = ?", (status, path))
         conn.commit()
+
+
+def requeue_interrupted_jobs() -> int:
+    """After crash/restart: running jobs become pending again."""
+    with connect() as conn:
+        cur = conn.execute(
+            """
+            UPDATE jobs SET state = 'pending', error = COALESCE(error, 'interrupted'),
+                updated_at = ?
+            WHERE state = 'running'
+            """,
+            (time.time(),),
+        )
+        conn.commit()
+        return int(cur.rowcount or 0)
 
 
 def move_file_path(old_path: str, new_path: str, *, name: str | None = None) -> bool:
@@ -323,18 +463,33 @@ def delete_missing(keep_paths: set[str]) -> int:
     return len(stale)
 
 
-def list_files() -> list[dict]:
+def list_files(chat_id: str | None = None) -> list[dict]:
     with connect() as conn:
-        rows = conn.execute(
-            """
-            SELECT path, name, kind, captured_at, time_source, country, city, language, roles,
-                   place_source, lat, lon, chars, ocr_used, warning, preview, content_hash,
-                   enrichment_json, device, duration, size, mtime_ns, status, category
-            FROM files
-            WHERE COALESCE(status, 'active') != 'missing'
-            ORDER BY name
-            """
-        ).fetchall()
+        if chat_id:
+            rows = conn.execute(
+                """
+                SELECT f.path, f.name, f.kind, f.captured_at, f.time_source, f.country, f.city, f.language, f.roles,
+                       f.place_source, f.lat, f.lon, f.chars, f.ocr_used, f.warning, f.preview, f.content_hash,
+                       f.enrichment_json, f.device, f.duration, f.size, f.mtime_ns, f.status, f.category
+                FROM files f
+                INNER JOIN chat_files cf ON cf.path = f.path
+                WHERE cf.chat_id = ?
+                  AND COALESCE(f.status, 'active') != 'missing'
+                ORDER BY f.name
+                """,
+                (chat_id,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT path, name, kind, captured_at, time_source, country, city, language, roles,
+                       place_source, lat, lon, chars, ocr_used, warning, preview, content_hash,
+                       enrichment_json, device, duration, size, mtime_ns, status, category
+                FROM files
+                WHERE COALESCE(status, 'active') != 'missing'
+                ORDER BY name
+                """
+            ).fetchall()
     return [dict(row) for row in rows]
 
 
@@ -415,6 +570,7 @@ def search(
     year: str | None = None,
     city: str | None = None,
     trip_hints: dict | None = None,
+    allowed_paths: set[str] | None = None,
 ) -> list[dict]:
     with connect() as conn:
         rows = conn.execute(
@@ -430,6 +586,8 @@ def search(
     scored = []
     qvec = query_vec.astype(np.float32)
     for row in rows:
+        if allowed_paths is not None and row["path"] not in allowed_paths:
+            continue
         if kind and row["kind"] != kind:
             continue
         if country and (row["country"] or "").lower() != country.lower():
@@ -570,7 +728,7 @@ def _fts_query(query: str) -> str:
     return " OR ".join(cleaned)
 
 
-def fts_search(query: str, k: int = 30) -> list[dict]:
+def fts_search(query: str, k: int = 30, allowed_paths: set[str] | None = None) -> list[dict]:
     """Keyword search over chunk text + filename via FTS5."""
     match = _fts_query(query)
     if not match:
@@ -585,7 +743,7 @@ def fts_search(query: str, k: int = 30) -> list[dict]:
                 ORDER BY rank
                 LIMIT ?
                 """,
-                (match, k),
+                (match, max(k * 4, 80) if allowed_paths is not None else k),
             ).fetchall()
         except sqlite3.OperationalError:
             return []
@@ -593,6 +751,8 @@ def fts_search(query: str, k: int = 30) -> list[dict]:
     seen = set()
     for row in rows:
         path = row["path"]
+        if allowed_paths is not None and path not in allowed_paths:
+            continue
         if path in seen:
             continue
         seen.add(path)
@@ -693,4 +853,256 @@ def list_jobs(limit: int = 50) -> list[dict]:
             item.pop("payload_json", None)
         out.append(item)
     return out
+
+
+# --- Multi-chat shelves -------------------------------------------------------
+
+
+def list_chats(limit: int = 200) -> list[dict]:
+    with connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT c.id, c.title, c.created_at, c.updated_at,
+                   (SELECT COUNT(*) FROM chat_files cf WHERE cf.chat_id = c.id) AS file_count,
+                   (SELECT COUNT(*) FROM chat_messages cm WHERE cm.chat_id = c.id) AS message_count
+            FROM chats c
+            ORDER BY c.updated_at DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def get_chat(chat_id: str) -> dict | None:
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT id, title, created_at, updated_at FROM chats WHERE id = ?",
+            (chat_id,),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def _unique_chat_title(conn, title: str, *, exclude_id: str | None = None) -> str:
+    """Avoid duplicate sidebar names: 'School', 'School (2)', …"""
+    base = (title or "New chat").strip()[:120] or "New chat"
+    candidate = base
+    n = 2
+    while True:
+        sql = "SELECT 1 FROM chats WHERE title = ?"
+        args: list = [candidate]
+        if exclude_id:
+            sql += " AND id != ?"
+            args.append(exclude_id)
+        if not conn.execute(sql, args).fetchone():
+            return candidate
+        suffix = f" ({n})"
+        candidate = (base[: max(1, 120 - len(suffix))] + suffix)
+        n += 1
+        if n > 500:
+            return f"{base[:100]} ({uuid.uuid4().hex[:6]})"
+
+
+def create_chat(title: str | None = None, chat_id: str | None = None) -> dict:
+    cid = chat_id or str(uuid.uuid4())
+    now = time.time()
+    with connect() as conn:
+        label = _unique_chat_title(conn, title or "New chat")
+        conn.execute(
+            "INSERT INTO chats(id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
+            (cid, label, now, now),
+        )
+        conn.commit()
+    return {"id": cid, "title": label, "created_at": now, "updated_at": now, "file_count": 0, "message_count": 0}
+
+
+def rename_chat(chat_id: str, title: str) -> dict | None:
+    label = (title or "").strip()
+    if not label:
+        return get_chat(chat_id)
+    with connect() as conn:
+        label = _unique_chat_title(conn, label, exclude_id=chat_id)
+        conn.execute(
+            "UPDATE chats SET title = ?, updated_at = ? WHERE id = ?",
+            (label, time.time(), chat_id),
+        )
+        conn.commit()
+    return get_chat(chat_id)
+
+
+def touch_chat(chat_id: str) -> None:
+    with connect() as conn:
+        conn.execute("UPDATE chats SET updated_at = ? WHERE id = ?", (time.time(), chat_id))
+        conn.commit()
+
+
+def delete_chat(chat_id: str) -> bool:
+    with connect() as conn:
+        exists = conn.execute("SELECT 1 FROM chats WHERE id = ?", (chat_id,)).fetchone()
+        if not exists:
+            return False
+        conn.execute("DELETE FROM chat_messages WHERE chat_id = ?", (chat_id,))
+        conn.execute("DELETE FROM chat_files WHERE chat_id = ?", (chat_id,))
+        conn.execute("DELETE FROM chats WHERE id = ?", (chat_id,))
+        conn.commit()
+    return True
+
+
+def list_chat_messages(chat_id: str, limit: int = 500) -> list[dict]:
+    with connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT id, chat_id, role, content, meta_json, created_at
+            FROM chat_messages
+            WHERE chat_id = ?
+            ORDER BY id ASC
+            LIMIT ?
+            """,
+            (chat_id, limit),
+        ).fetchall()
+    out = []
+    for row in rows:
+        item = dict(row)
+        try:
+            item["meta"] = json.loads(item.pop("meta_json") or "{}")
+        except json.JSONDecodeError:
+            item["meta"] = {}
+            item.pop("meta_json", None)
+        else:
+            item.pop("meta_json", None)
+        out.append(item)
+    return out
+
+
+def append_chat_message(
+    chat_id: str,
+    role: str,
+    content: str,
+    meta: dict | None = None,
+) -> dict:
+    now = time.time()
+    with connect() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO chat_messages(chat_id, role, content, meta_json, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (chat_id, role, content, json.dumps(meta or {}, ensure_ascii=False), now),
+        )
+        conn.execute("UPDATE chats SET updated_at = ? WHERE id = ?", (now, chat_id))
+        # Auto-title from first user message when still "New chat".
+        if role == "user":
+            row = conn.execute("SELECT title FROM chats WHERE id = ?", (chat_id,)).fetchone()
+            if row and (row["title"] or "").strip().lower() in {"new chat", "chat", ""}:
+                raw = (content or "").strip().split("\n")[0][:60] or "New chat"
+                title = _unique_chat_title(conn, raw, exclude_id=chat_id)
+                conn.execute("UPDATE chats SET title = ? WHERE id = ?", (title, chat_id))
+        conn.commit()
+        mid = int(cur.lastrowid)
+    return {
+        "id": mid,
+        "chat_id": chat_id,
+        "role": role,
+        "content": content,
+        "meta": meta or {},
+        "created_at": now,
+    }
+
+
+def list_chat_paths(chat_id: str) -> list[str]:
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT path FROM chat_files WHERE chat_id = ? ORDER BY attached_at DESC",
+            (chat_id,),
+        ).fetchall()
+    return [row["path"] for row in rows]
+
+
+def attach_paths(chat_id: str, paths: list[str]) -> int:
+    if not paths:
+        return 0
+    now = time.time()
+    added = 0
+    with connect() as conn:
+        if not conn.execute("SELECT 1 FROM chats WHERE id = ?", (chat_id,)).fetchone():
+            return 0
+        for path in paths:
+            p = str(path).strip()
+            if not p:
+                continue
+            cur = conn.execute(
+                """
+                INSERT INTO chat_files(chat_id, path, attached_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(chat_id, path) DO NOTHING
+                """,
+                (chat_id, p, now),
+            )
+            added += int(cur.rowcount or 0)
+        conn.execute("UPDATE chats SET updated_at = ? WHERE id = ?", (now, chat_id))
+        conn.commit()
+    return added
+
+
+def detach_path(chat_id: str, path: str) -> bool:
+    with connect() as conn:
+        cur = conn.execute(
+            "DELETE FROM chat_files WHERE chat_id = ? AND path = ?",
+            (chat_id, path),
+        )
+        if cur.rowcount:
+            conn.execute("UPDATE chats SET updated_at = ? WHERE id = ?", (time.time(), chat_id))
+        conn.commit()
+        return bool(cur.rowcount)
+
+
+def ensure_chats_migrated() -> dict:
+    """Create a default chat and one-time attach all indexed files if needed."""
+    with connect() as conn:
+        flag = conn.execute(
+            "SELECT value FROM meta WHERE key = 'chats_migrated_v1'"
+        ).fetchone()
+        chat_n = int(conn.execute("SELECT COUNT(*) FROM chats").fetchone()[0])
+        now = time.time()
+        attached = 0
+        if chat_n == 0:
+            cid = str(uuid.uuid4())
+            conn.execute(
+                "INSERT INTO chats(id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
+                (cid, "My files", now, now),
+            )
+            created = True
+        else:
+            cid = conn.execute(
+                "SELECT id FROM chats ORDER BY updated_at DESC LIMIT 1"
+            ).fetchone()["id"]
+            created = False
+
+        if not flag:
+            paths = [
+                r["path"]
+                for r in conn.execute(
+                    "SELECT path FROM files WHERE COALESCE(status, 'active') != 'missing'"
+                ).fetchall()
+            ]
+            for path in paths:
+                conn.execute(
+                    """
+                    INSERT INTO chat_files(chat_id, path, attached_at)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(chat_id, path) DO NOTHING
+                    """,
+                    (cid, path, now),
+                )
+            attached = len(paths)
+            conn.execute(
+                "INSERT INTO meta(key, value) VALUES('chats_migrated_v1', '1') "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+            )
+        conn.commit()
+        return {
+            "migrated": bool(created or not flag),
+            "default_chat_id": cid,
+            "attached": attached,
+        }
 

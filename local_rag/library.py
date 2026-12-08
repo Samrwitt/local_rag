@@ -110,8 +110,9 @@ def filter_library(
     size_max: int | None = None,
     date_from: str | None = None,
     date_to: str | None = None,
+    files: list[dict] | None = None,
 ) -> list[dict]:
-    lib = build_library()
+    lib = build_library(files)
     out = []
     for card in lib["files"]:
         if kind and kind != "any" and card.get("kind") != kind:

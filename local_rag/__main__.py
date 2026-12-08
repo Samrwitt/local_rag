@@ -22,8 +22,14 @@ def main():
     index = sub.add_parser("index", help="Index selected files or a folder")
     index.add_argument("path", nargs="?", help="Folder to crawl (scale-up path)")
     index.add_argument("--files", nargs="+", help="Selected file paths (v1)")
-    index.add_argument("--max-files", type=int, default=400)
+    index.add_argument(
+        "--max-files",
+        type=int,
+        default=0,
+        help="Soft discovery batch size; 0 = unlimited",
+    )
     index.add_argument("--purge-missing", action="store_true")
+    index.add_argument("--watch", action="store_true", help="Keep watching folder after index")
 
     ask = sub.add_parser("ask", help="Verified multi-stage retrieval (no LLM)")
     ask.add_argument("question")
@@ -58,12 +64,18 @@ def main():
         if args.files:
             stats = index_paths(args.files, on_event=print)
         elif args.path:
+            limit = args.max_files if args.max_files and args.max_files > 0 else None
             stats = index_folder(
                 args.path,
-                max_files=args.max_files,
+                max_files=limit,
                 on_event=print,
                 purge_missing=args.purge_missing,
             )
+            if args.watch:
+                from local_rag.indexing import start_watching
+
+                watch = start_watching([args.path], on_event=print)
+                stats = {**stats, "watch": watch}
         else:
             raise SystemExit("Provide --files or a folder path")
         print(json.dumps(stats))

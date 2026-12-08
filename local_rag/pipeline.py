@@ -1,10 +1,10 @@
-"""Index selected files now; folder crawl is ready for later auto-scale."""
+"""Discover → register metadata → process content in bounded batches."""
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
 from pathlib import Path
 
 import numpy as np
@@ -12,13 +12,25 @@ import numpy as np
 from local_rag.chunking import chunk_text, metadata_card, normalize
 from local_rag.crawl import discover as crawl_discover
 from local_rag.crawl import should_skip as should_skip_index
+from local_rag.crawl.discover import DiscoveredFile
 from local_rag.extract import kind_for
-from local_rag.ops.limits import DEFAULT_MAX_FILE_BYTES, EXTRACTOR_REV, MAX_CHUNKS
+from local_rag.hashing import full_content_hash, sample_content_hash
+from local_rag.ops.limits import (
+    CHUNK_BATCH_SIZE,
+    CONTENT_MAX_FILE_BYTES,
+    DEFAULT_MAX_FILE_BYTES,
+    EMBED_BATCH_SIZE,
+    EXTRACTOR_REV,
+    MAX_CHUNKS,
+    PROCESS_BATCH_SIZE,
+    PROCESS_TIMEOUT_S,
+    PROCESS_WORKERS,
+)
 from local_rag.processing import process as process_file
 from local_rag.settings import MODEL_ID
 from local_rag import store
 
-# Backward-compatible aliases for older imports / tests.
+# Backward-compatible aliases.
 MAX_FILE_BYTES = DEFAULT_MAX_FILE_BYTES
 SKIP_DIRS = {
     ".git",
@@ -33,56 +45,94 @@ SKIP_DIRS = {
 }
 
 
-def crawl(root: Path, max_files: int = 400) -> list[Path]:
-    """Auto-crawl supported files under an authorized root (soft-fail permissions)."""
-    result = crawl_discover(root, max_files=max_files, max_file_bytes=MAX_FILE_BYTES)
-    return list(result.files)
-
-
-def content_hash(path: Path, sample_bytes: int = 2_000_000) -> str:
-    """SHA-256 over head+tail samples — detects duplicates without full read of huge files."""
-    digest = hashlib.sha256()
-    size = path.stat().st_size
-    digest.update(str(size).encode("ascii"))
-    with path.open("rb") as handle:
-        head = handle.read(sample_bytes)
-        digest.update(head)
-        if size > sample_bytes * 2:
-            handle.seek(max(0, size - sample_bytes))
-            digest.update(handle.read(sample_bytes))
-        elif size > sample_bytes:
-            digest.update(handle.read())
-    return digest.hexdigest()
+def content_hash(path: Path, sample_bytes: int | None = None) -> str:
+    """Sampled SHA-256 for duplicate candidates (full verify separately)."""
+    if sample_bytes is None:
+        return sample_content_hash(path)
+    return sample_content_hash(path, sample_bytes=sample_bytes)
 
 
 def fingerprint(path: Path) -> str:
     """Incremental skip key: size + mtime + model + extractor + content sample hash."""
     stat = path.stat()
     try:
-        ch = content_hash(path)
+        ch = sample_content_hash(path)
     except OSError:
         ch = "unreadable"
     return f"{stat.st_size}:{stat.st_mtime_ns}:{MODEL_ID}:{EXTRACTOR_REV}:{ch[:16]}"
 
 
-def index_paths(paths: list[Path | str], on_event=None, should_cancel=None, on_progress=None) -> dict:
-    """Index an explicit selection of files. Additive: other indexed files stay."""
+def crawl(root: Path, max_files: int | None = None) -> list[Path]:
+    """Auto-crawl under an authorized root (soft-fail permissions)."""
+    result = crawl_discover(root, max_files=max_files, include_unsupported=True)
+    return [item.path for item in result.files if not item.error]
 
-    def emit(message: str):
-        if on_event:
-            on_event(message)
 
-    def progress(**kwargs):
-        if on_progress:
-            on_progress(kwargs)
+def _empty_counters() -> dict:
+    return {
+        "discovered": 0,
+        "registered": 0,
+        "processed": 0,
+        "pending": 0,
+        "failed": 0,
+        "unchanged": 0,
+        "skipped": 0,
+    }
 
-    def cancelled() -> bool:
-        return bool(should_cancel and should_cancel())
 
-    resolved = []
+def _register_stub(item: DiscoveredFile | Path, *, error: str | None = None) -> None:
+    """Persist basic filesystem metadata before extraction / OCR / vectors."""
+    if isinstance(item, DiscoveredFile):
+        path = item.path
+        kind = item.kind
+        size = item.size
+        mtime_ns = item.mtime_ns
+        inode = item.inode
+        err = error or item.error
+    else:
+        path = Path(item)
+        kind = kind_for(path) or "other"
+        try:
+            st = path.stat()
+            size = int(st.st_size)
+            mtime_ns = int(st.st_mtime_ns)
+            inode = int(getattr(st, "st_ino", 0) or 0) or None
+        except OSError as exc:
+            size, mtime_ns, inode, err = 0, 0, None, str(exc)
+        else:
+            err = error
+    status = "error" if err else "discovered"
+    warning = err or ""
+    store.register_stub(
+        {
+            "path": str(path),
+            "name": path.name,
+            "kind": kind,
+            "fingerprint": None,
+            "size": size,
+            "mtime_ns": mtime_ns,
+            "inode": inode,
+            "status": status,
+            "warning": warning,
+            "preview": f"{kind} · {size} bytes" if not err else warning[:280],
+            "category": _category_for(kind),
+        }
+    )
+
+
+def _category_for(kind: str | None) -> str:
+    if kind in {"pdf", "docx", "pptx", "xlsx", "text"}:
+        return "document"
+    if kind == "image":
+        return "image"
+    if kind in {"video", "audio"}:
+        return "media"
+    return "other"
+
+
+def _resolve_selection(paths: list[Path | str], emit) -> list[DiscoveredFile]:
+    resolved: list[DiscoveredFile] = []
     for raw in paths:
-        # Keep the selected path as given so names like Italy_2019_rome.mp4
-        # survive even when they are symlinks to a generic file.
         path = Path(raw).expanduser()
         if not path.is_absolute():
             path = (Path.cwd() / path).absolute()
@@ -91,83 +141,87 @@ def index_paths(paths: list[Path | str], on_event=None, should_cancel=None, on_p
             continue
         if not path.exists():
             emit(f"Missing: {path}")
+            stub = DiscoveredFile(path=path, kind="other", size=0, mtime_ns=0, inode=None, error="missing")
+            _register_stub(stub)
             continue
         if should_skip_index(path, explicit=True):
             emit(f"Skipped project/meta file: {path.name}")
             continue
-        if kind_for(path) is None:
-            emit(f"Unsupported type: {path.name}")
-            continue
+        kind = kind_for(path) or "other"
         try:
-            size = path.stat().st_size
+            st = path.stat()
         except OSError as exc:
             emit(f"Unreadable {path.name}: {exc}")
+            stub = DiscoveredFile(path=path, kind=kind, size=0, mtime_ns=0, inode=None, error=str(exc))
+            _register_stub(stub)
             continue
-        if size == 0 or size > MAX_FILE_BYTES:
-            emit(f"Skipped by size: {path.name}")
+        if st.st_size == 0:
+            emit(f"Skipped empty: {path.name}")
             continue
-        resolved.append(path)
-
-    emit(f"Selected {len(resolved)} files to index")
-    progress(discovered=len(resolved), processed=0, pending=len(resolved), failed=0, unchanged=0)
-    indexed = skipped = failed = 0
-    for path in resolved:
-        if cancelled():
-            emit(f"Stopped early. Indexed {indexed}, unchanged {skipped}, failed {failed}.")
-            break
-        fp = fingerprint(path)
-        if store.indexed_fingerprint(str(path)) == fp:
-            skipped += 1
-            progress(
-                discovered=len(resolved),
-                processed=indexed + skipped + failed,
-                pending=max(0, len(resolved) - indexed - skipped - failed),
-                failed=failed,
-                unchanged=skipped,
+        resolved.append(
+            DiscoveredFile(
+                path=path,
+                kind=kind,
+                size=int(st.st_size),
+                mtime_ns=int(st.st_mtime_ns),
+                inode=int(getattr(st, "st_ino", 0) or 0) or None,
             )
-            continue
-        emit(f"Reading {path.name}")
-        try:
-            _index_one(path, fp)
-            indexed += 1
-        except Exception as exc:
-            failed += 1
-            emit(f"Failed {path.name}: {exc}")
-        progress(
-            discovered=len(resolved),
-            processed=indexed + skipped + failed,
-            pending=max(0, len(resolved) - indexed - skipped - failed),
-            failed=failed,
-            unchanged=skipped,
         )
-    else:
-        emit(f"Done. Indexed {indexed}, unchanged {skipped}, failed {failed}.")
-    if indexed or failed:
-        from local_rag.vector_index import invalidate
+    return resolved
 
-        invalidate()
+
+def index_paths(paths: list[Path | str], on_event=None, should_cancel=None, on_progress=None) -> dict:
+    """Index an explicit selection. Additive: other indexed files stay."""
+
+    def emit(message: str):
+        if on_event:
+            on_event(message)
+
+    def progress(counters: dict):
+        if on_progress:
+            on_progress(dict(counters))
+
+    def cancelled() -> bool:
+        return bool(should_cancel and should_cancel())
+
+    items = _resolve_selection(paths, emit)
+    emit(f"Selected {len(items)} files to index")
+    counters = _empty_counters()
+    counters["discovered"] = len(items)
+    counters["pending"] = len(items)
+    progress(counters)
+
+    for item in items:
+        if cancelled():
+            break
+        _register_stub(item)
+        counters["registered"] += 1
+    progress(counters)
+
+    stats = _process_batches(items, counters, emit=emit, progress=progress, cancelled=cancelled)
     return {
         "mode": "selected",
-        "found": len(resolved),
-        "indexed": indexed,
-        "unchanged": skipped,
-        "failed": failed,
+        "found": counters["discovered"],
+        "indexed": stats["indexed"],
+        "unchanged": counters["unchanged"],
+        "skipped": counters["skipped"],
+        "failed": counters["failed"],
+        "registered": counters["registered"],
         "cancelled": cancelled(),
     }
 
 
 def index_folder(
     root: Path | str,
-    max_files: int = 400,
+    max_files: int | None = None,
     on_event=None,
     purge_missing: bool = False,
     should_cancel=None,
     on_progress=None,
 ) -> dict:
-    """Crawl a folder. Access is treated as allowed for the running user.
+    """Discover all files under a folder, register stubs, then process in batches.
 
-    Later this becomes the auto-crawl of all authorized files. Today it is
-    the batch path next to selected-file indexing.
+    Never hard-deletes index rows after an incomplete scan (permissions, cancel, caps).
     """
     root = Path(root).expanduser().resolve()
     if not root.is_dir():
@@ -177,92 +231,211 @@ def index_folder(
         if on_event:
             on_event(message)
 
-    def progress(**kwargs):
+    def progress(counters: dict):
         if on_progress:
-            on_progress(kwargs)
+            on_progress(dict(counters))
 
     def cancelled() -> bool:
         return bool(should_cancel and should_cancel())
 
-    files = crawl(root, max_files=max_files)
-    emit(f"Found {len(files)} supported files under {root}")
-    if len(files) >= max_files:
-        emit(f"Stopped at {max_files} files. Raise the limit to crawl more.")
-    progress(discovered=len(files), processed=0, pending=len(files), failed=0, unchanged=0)
+    result = crawl_discover(
+        root,
+        max_files=max_files,
+        include_unsupported=True,
+        on_event=on_event,
+        should_cancel=should_cancel,
+    )
+    items = list(result.files)
+    emit(f"Discovered {len(items)} files under {root}")
+    if result.truncated:
+        emit("Discovery hit a soft batch limit — more files may remain; index rows were not purged.")
+    if result.incomplete:
+        emit("Discovery incomplete (permissions, cancel, or errors) — skipping deletion sync.")
+    for err in result.errors[:20]:
+        emit(err)
 
-    if purge_missing:
-        kept = {str(path) for path in files}
+    counters = _empty_counters()
+    counters["discovered"] = len(items)
+    counters["pending"] = len(items)
+    progress(counters)
+
+    for item in items:
+        if cancelled():
+            result.incomplete = True
+            break
+        _register_stub(item)
+        counters["registered"] += 1
+        if counters["registered"] % 50 == 0:
+            progress(counters)
+    progress(counters)
+
+    # Safe deletion: only soft-mark missing when scan completed cleanly and caller asked.
+    if purge_missing and not result.incomplete and not cancelled():
+        kept = {str(item.path) for item in items}
         removed = 0
         with store.connect() as conn:
-            rows = conn.execute("SELECT path FROM files").fetchall()
+            rows = conn.execute(
+                "SELECT path FROM files WHERE path LIKE ?",
+                (str(root) + os.sep + "%",),
+            ).fetchall()
             for row in rows:
                 path = row["path"]
-                if path.startswith(str(root) + os.sep) and path not in kept:
-                    conn.execute("DELETE FROM chunks WHERE path = ?", (path,))
-                    conn.execute("DELETE FROM files WHERE path = ?", (path,))
-                    conn.execute("DELETE FROM chunks_fts WHERE path = ?", (path,))
+                if path not in kept:
+                    conn.execute(
+                        "UPDATE files SET status = 'missing' WHERE path = ?",
+                        (path,),
+                    )
                     removed += 1
             if removed:
                 conn.commit()
         if removed:
-            emit(f"Removed {removed} files no longer under {root}")
+            emit(f"Marked {removed} files missing under {root} (soft delete)")
 
-    indexed = skipped = failed = 0
-    for path in files:
-        if cancelled():
-            emit(f"Stopped early. Indexed {indexed}, unchanged {skipped}, failed {failed}.")
-            break
-        fp = fingerprint(path)
-        if store.indexed_fingerprint(str(path)) == fp:
-            skipped += 1
-            progress(
-                discovered=len(files),
-                processed=indexed + skipped + failed,
-                pending=max(0, len(files) - indexed - skipped - failed),
-                failed=failed,
-                unchanged=skipped,
-            )
-            continue
-        emit(f"Reading {path.name}")
-        try:
-            _index_one(path, fp)
-            indexed += 1
-        except Exception as exc:
-            failed += 1
-            emit(f"Failed {path.name}: {exc}")
-        progress(
-            discovered=len(files),
-            processed=indexed + skipped + failed,
-            pending=max(0, len(files) - indexed - skipped - failed),
-            failed=failed,
-            unchanged=skipped,
-        )
-    else:
-        emit(f"Done. Indexed {indexed}, unchanged {skipped}, failed {failed}.")
-    if indexed or failed:
-        from local_rag.vector_index import invalidate
-
-        invalidate()
+    stats = _process_batches(items, counters, emit=emit, progress=progress, cancelled=cancelled)
     return {
         "mode": "folder",
-        "found": len(files),
-        "indexed": indexed,
-        "unchanged": skipped,
-        "failed": failed,
+        "found": counters["discovered"],
+        "indexed": stats["indexed"],
+        "unchanged": counters["unchanged"],
+        "skipped": counters["skipped"],
+        "failed": counters["failed"],
+        "registered": counters["registered"],
         "root": str(root),
+        "incomplete": result.incomplete,
         "cancelled": cancelled(),
     }
+
+
+def _process_batches(items: list[DiscoveredFile], counters: dict, *, emit, progress, cancelled) -> dict:
+    indexed = 0
+    batch: list[DiscoveredFile] = []
+    for item in items:
+        if cancelled():
+            emit(
+                f"Stopped early. Indexed {indexed}, unchanged {counters['unchanged']}, "
+                f"failed {counters['failed']}."
+            )
+            break
+        if item.error:
+            counters["failed"] += 1
+            counters["pending"] = max(0, counters["discovered"] - counters["processed"] - counters["unchanged"] - counters["failed"] - counters["skipped"])
+            progress(counters)
+            continue
+        batch.append(item)
+        if len(batch) >= PROCESS_BATCH_SIZE:
+            indexed += _process_batch(batch, counters, emit=emit, progress=progress, cancelled=cancelled)
+            batch = []
+            if cancelled():
+                break
+    if batch and not cancelled():
+        indexed += _process_batch(batch, counters, emit=emit, progress=progress, cancelled=cancelled)
+    if not cancelled():
+        emit(
+            f"Done. Indexed {indexed}, unchanged {counters['unchanged']}, "
+            f"failed {counters['failed']}, skipped {counters['skipped']}."
+        )
+    if indexed or counters["failed"]:
+        try:
+            from local_rag.vector_index import invalidate
+
+            invalidate()
+        except Exception:
+            pass
+    return {"indexed": indexed}
+
+
+def _process_batch(batch: list[DiscoveredFile], counters: dict, *, emit, progress, cancelled) -> int:
+    indexed = 0
+    workers = max(1, min(PROCESS_WORKERS, len(batch)))
+
+    def work(item: DiscoveredFile) -> tuple[str, str | None]:
+        path = item.path
+        try:
+            fp = fingerprint(path)
+        except OSError as exc:
+            return ("failed", str(exc))
+        if store.indexed_fingerprint(str(path)) == fp:
+            return ("unchanged", None)
+        # Oversized for content: keep stub metadata only.
+        if item.size > CONTENT_MAX_FILE_BYTES and item.kind not in {"video", "audio", "other"}:
+            store.mark_file_status(str(path), "metadata_only")
+            with store.connect() as conn:
+                conn.execute(
+                    "UPDATE files SET warning = ?, preview = ? WHERE path = ?",
+                    (
+                        f"content skipped — file larger than {CONTENT_MAX_FILE_BYTES} bytes",
+                        f"{item.kind} · {item.size} bytes (metadata only)",
+                        str(path),
+                    ),
+                )
+                conn.commit()
+            return ("skipped", None)
+        try:
+            _index_one(path, fp)
+            return ("indexed", None)
+        except Exception as exc:
+            store.record_file_error(str(path), str(exc))
+            return ("failed", str(exc))
+
+    # Sequential when single worker; small pool otherwise with per-file timeout.
+    if workers == 1:
+        outcomes = []
+        for item in batch:
+            if cancelled():
+                break
+            emit(f"Reading {item.path.name}")
+            outcomes.append((item, work(item)))
+    else:
+        outcomes = []
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = {pool.submit(work, item): item for item in batch}
+            for fut, item in list(futures.items()):
+                if cancelled():
+                    break
+                emit(f"Reading {item.path.name}")
+                try:
+                    outcomes.append((item, fut.result(timeout=PROCESS_TIMEOUT_S)))
+                except FuturesTimeout:
+                    outcomes.append((item, ("failed", f"timeout after {PROCESS_TIMEOUT_S}s")))
+                    store.record_file_error(str(item.path), f"timeout after {PROCESS_TIMEOUT_S}s")
+                except Exception as exc:
+                    outcomes.append((item, ("failed", str(exc))))
+                    store.record_file_error(str(item.path), str(exc))
+
+    for item, (status, err) in outcomes:
+        if status == "indexed":
+            indexed += 1
+            counters["processed"] += 1
+        elif status == "unchanged":
+            counters["unchanged"] += 1
+        elif status == "skipped":
+            counters["skipped"] += 1
+        else:
+            counters["failed"] += 1
+            if err:
+                emit(f"Failed {item.path.name}: {err}")
+        done = counters["processed"] + counters["unchanged"] + counters["failed"] + counters["skipped"]
+        counters["pending"] = max(0, counters["discovered"] - done)
+        progress(counters)
+    return indexed
 
 
 def _index_one(path: Path, fp: str) -> None:
     record = process_file(path)
     try:
-        ch = content_hash(path)
+        ch = sample_content_hash(path)
     except OSError:
         ch = None
-    record.content_hash = ch
+    # Confirm duplicates with full hash when cheap enough.
+    full_ch = None
+    try:
+        if path.stat().st_size <= 64 * 1024 * 1024:
+            full_ch = full_content_hash(path)
+    except OSError:
+        pass
+    record.content_hash = full_ch or ch
     record.fingerprint = fp
-    pieces = []
+    pieces: list[str] = []
     card = metadata_card(
         path.name,
         record.kind,
@@ -282,17 +455,38 @@ def _index_one(path: Path, fp: str) -> None:
         pieces.append("Interpreted metadata\n" + record.interpreted)
     body = normalize(record.text)
     content_chunks = chunk_text(body) if body else []
+    # Soft advisory only — never discard remaining content unless MAX_CHUNKS is set.
     truncated = False
-    if len(content_chunks) > MAX_CHUNKS - 2:
-        content_chunks = content_chunks[: MAX_CHUNKS - 2]
+    if MAX_CHUNKS is not None and len(content_chunks) > max(0, MAX_CHUNKS - 2):
+        content_chunks = content_chunks[: max(0, MAX_CHUNKS - 2)]
         truncated = True
     pieces.extend(content_chunks)
-    from local_rag.embedding import embed_texts
 
-    vectors = embed_texts(pieces)
+    vectors = None
+    embed_failed = False
+    try:
+        from local_rag.embedding import embed_texts
+
+        # Batch embeddings so large documents stay within memory.
+        batches = []
+        for start in range(0, len(pieces), CHUNK_BATCH_SIZE):
+            part = pieces[start : start + CHUNK_BATCH_SIZE]
+            batches.append(embed_texts(part, batch_size=EMBED_BATCH_SIZE))
+        if batches:
+            vectors = np.vstack(batches)
+        else:
+            vectors = np.zeros((0, 384), dtype=np.float32)
+    except Exception as exc:
+        embed_failed = True
+        record.warnings.append(f"embedding unavailable: {exc}")
+        vectors = None
+
     roles = ",".join(record.roles)
     chunk_rows = []
-    for ordinal, (text, vector) in enumerate(zip(pieces, vectors)):
+    for ordinal, text in enumerate(pieces):
+        vector_blob = None
+        if vectors is not None and ordinal < len(vectors):
+            vector_blob = np.asarray(vectors[ordinal], dtype=np.float32).tobytes()
         chunk_rows.append(
             {
                 "path": str(path),
@@ -303,16 +497,31 @@ def _index_one(path: Path, fp: str) -> None:
                 "country": record.country,
                 "city": record.city,
                 "roles": roles,
-                "vector": np.asarray(vector, dtype=np.float32).tobytes(),
+                "vector": vector_blob,
             }
         )
     warnings = list(record.warnings)
     if truncated:
-        warnings.append(f"kept the first {MAX_CHUNKS} chunks")
+        warnings.append(f"kept the first {MAX_CHUNKS} chunks (SHELF_MAX_CHUNKS)")
+    if embed_failed:
+        warnings.append("indexed without vectors — keyword/metadata search still works")
     if ch:
         dupes = [p for p in store.files_by_content_hash(ch) if p != str(path)]
         if dupes:
-            warnings.append(f"duplicate content also at {Path(dupes[0]).name}")
+            # Verify with full hash when both sides have one.
+            confirmed = []
+            for other in dupes[:5]:
+                try:
+                    if full_ch and Path(other).exists():
+                        other_full = full_content_hash(Path(other))
+                        if other_full and other_full == full_ch:
+                            confirmed.append(other)
+                    else:
+                        confirmed.append(other)
+                except OSError:
+                    confirmed.append(other)
+            if confirmed:
+                warnings.append(f"duplicate content also at {Path(confirmed[0]).name}")
     preview_source = record.interpreted or body or card
     clip_blob = None
     if record.kind == "image":
@@ -343,7 +552,7 @@ def _index_one(path: Path, fp: str) -> None:
             "ocr_used": 1 if record.ocr_used else 0,
             "warning": "; ".join(warnings),
             "preview": preview_source[:280],
-            "content_hash": ch,
+            "content_hash": record.content_hash,
             "enrichment_json": json.dumps(record.enrichment or {}, ensure_ascii=False),
             "device": record.device,
             "duration": record.duration,
@@ -351,7 +560,7 @@ def _index_one(path: Path, fp: str) -> None:
             "size": record.size,
             "mtime_ns": record.mtime_ns,
             "inode": record.inode,
-            "status": "active",
+            "status": "active" if not embed_failed else "active_no_vectors",
             "category": record.category,
         },
         chunk_rows,

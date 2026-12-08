@@ -1,10 +1,11 @@
-# Packages already present on the machine this was built on.
-# The embedding model is the cached Hugging Face snapshot of
-# sentence-transformers/all-MiniLM-L6-v2, loaded with transformers.
+# Runtime deps for source installs (Run-Shelf.sh / .bat).
+# Prefer models/all-MiniLM-L6-v2 (scripts/vendor_minilm.sh) so search is offline.
+# Falls back to the Hugging Face cache of sentence-transformers/all-MiniLM-L6-v2.
 # Do not pip-install a new model stack unless these imports fail.
 fastapi>=0.110
 uvicorn>=0.27
 pillow>=10
 numpy>=1.26
+watchdog>=4.0
 torch
 transformers>=4.40

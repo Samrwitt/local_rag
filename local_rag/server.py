@@ -22,11 +22,17 @@ from local_rag.gemini import call_gemini, default_model, gemini_configured, veri
 from local_rag.library import build_library, filter_library
 from local_rag.permissions import load_permissions, save_permissions
 from local_rag.pipeline import index_folder, index_paths
-from local_rag.settings import MODEL_ID
+from local_rag.settings import MODEL_ID, ROOT, STATIC_DIR
+from local_rag.user_settings import (
+    get_settings,
+    public_settings,
+    resolved_answer_mode,
+    resolved_gemini_key,
+    save_settings,
+)
 from local_rag import kb, store
 
-ROOT = Path(__file__).resolve().parents[1]
-STATIC = ROOT / "static" / "index.html"
+STATIC = STATIC_DIR / "index.html"
 
 app = FastAPI(title="Shelf", version="0.4.0")
 
@@ -40,20 +46,36 @@ _job = {
     "pause": False,
     "progress": {
         "discovered": 0,
+        "registered": 0,
         "processed": 0,
         "pending": 0,
         "failed": 0,
         "unchanged": 0,
+        "skipped": 0,
     },
 }
 
 
 def _empty_progress() -> dict:
-    return {"discovered": 0, "processed": 0, "pending": 0, "failed": 0, "unchanged": 0}
+    return {
+        "discovered": 0,
+        "registered": 0,
+        "processed": 0,
+        "pending": 0,
+        "failed": 0,
+        "unchanged": 0,
+        "skipped": 0,
+    }
 
 
-def _should_cancel_job() -> bool:
-    """Return True if cancelled. Block while paused so indexing can resume."""
+def _job_cancelled() -> bool:
+    """Non-blocking cancel check — never waits on pause."""
+    with _job_lock:
+        return bool(_job["cancel"])
+
+
+def _wait_if_paused() -> bool:
+    """Block while paused. Return True if cancelled (including during pause)."""
     while True:
         with _job_lock:
             if _job["cancel"]:
@@ -63,16 +85,69 @@ def _should_cancel_job() -> bool:
         time.sleep(0.35)
 
 
+def _should_cancel_job() -> bool:
+    """For indexing loops: honor pause, then report cancel. Never deadlocks at end-of-job."""
+    if _wait_if_paused():
+        return True
+    return _job_cancelled()
+
+
 def _set_progress(update: dict) -> None:
     with _job_lock:
         prog = dict(_job.get("progress") or _empty_progress())
-        prog.update({k: int(v) for k, v in update.items() if k in prog})
+        for key, value in update.items():
+            if key in prog:
+                try:
+                    prog[key] = int(value)
+                except (TypeError, ValueError):
+                    continue
         _job["progress"] = prog
 
 
 @app.on_event("startup")
 def _warm_models() -> None:
     def run():
+        try:
+            n = store.requeue_interrupted_jobs()
+            if n:
+                _log(f"Requeued {n} interrupted indexing job(s)")
+        except Exception:
+            pass
+        # Resume one pending job if any (crash recovery).
+        try:
+            from local_rag.indexing import run_job
+
+            pending = store.next_job(("pending",))
+            if pending:
+                _log(f"Resuming persistent job #{pending['id']} ({pending['type']})")
+                with _job_lock:
+                    if _job["state"] != "running":
+                        _job["state"] = "running"
+                        _job["cancel"] = False
+                        _job["pause"] = False
+                        _job["progress"] = _empty_progress()
+                stats_wrap = run_job(
+                    pending["id"],
+                    on_event=_log,
+                    should_cancel=_should_cancel_job,
+                )
+                with _job_lock:
+                    _job["state"] = "done" if stats_wrap.get("ok") else "error"
+                    _job["stats"] = stats_wrap.get("stats")
+                    _job["error"] = stats_wrap.get("error")
+                    _job["cancel"] = False
+                    _job["pause"] = False
+        except Exception:
+            pass
+        # Auto-watch authorized roots when configured.
+        try:
+            cfg = load_crawl_config()
+            if cfg.authorized_roots:
+                from local_rag.indexing import start_watching
+
+                start_watching(cfg.authorized_roots, on_event=_log)
+        except Exception:
+            pass
         try:
             from local_rag.embedder import warm
             from local_rag.vector_index import get_index
@@ -90,15 +165,19 @@ def _warm_models() -> None:
 class IndexRequest(BaseModel):
     paths: list[str] = Field(default_factory=list)
     path: str | None = None
-    max_files: int = Field(default=400, ge=1, le=5000)
+    # None / 0 = unlimited discovery (processed in batches).
+    max_files: int | None = Field(default=None)
     purge_missing: bool = False
+    watch: bool = False
+    chat_id: str | None = None
 
 
 class QueryRequest(BaseModel):
     question: str
-    mode: str = "local"
+    mode: str = "auto"
     k: int = Field(default=5, ge=1, le=20)
     session_id: str | None = None
+    chat_id: str | None = None
     kind: str | None = None
     country: str | None = None
     year: str | None = None
@@ -113,6 +192,26 @@ class QueryRequest(BaseModel):
     llm_model: str = "qwen2.5:1.5b"
     llm_api_key: str = ""
     gemini_model: str | None = None
+    gemini_api_key: str | None = None
+
+
+class SettingsUpdate(BaseModel):
+    gemini_api_key: str | None = None
+    gemini_model: str | None = None
+    answer_mode: str | None = None
+    clear_gemini_key: bool = False
+
+
+class ChatCreate(BaseModel):
+    title: str | None = None
+
+
+class ChatUpdate(BaseModel):
+    title: str
+
+
+class ChatDetach(BaseModel):
+    path: str
 
 
 class CrawlConfigUpdate(BaseModel):
@@ -151,17 +250,106 @@ def home():
 
 @app.get("/api/info")
 def info():
+    migration = store.ensure_chats_migrated()
     files = store.list_files()
+    prefs = public_settings()
     return {
         "name": "Shelf",
         "indexed_files": len(files),
         "ready": len(files) > 0,
         "gemini_configured": gemini_configured(),
-        "gemini_model": default_model(),
+        "gemini_model": prefs.get("gemini_model") or default_model(),
         "embedding_model": MODEL_ID,
         "kb_entries": len(kb.load_entries()),
         "permissions": load_permissions(),
+        "default_chat_id": migration.get("default_chat_id"),
+        "settings": prefs,
     }
+
+
+@app.get("/api/settings")
+def settings_get():
+    return {"ok": True, **public_settings()}
+
+
+@app.post("/api/settings")
+def settings_set(body: SettingsUpdate):
+    update: dict = {}
+    if body.clear_gemini_key:
+        update["gemini_api_key"] = ""
+    elif body.gemini_api_key is not None:
+        update["gemini_api_key"] = body.gemini_api_key
+    if body.gemini_model is not None:
+        update["gemini_model"] = body.gemini_model
+    if body.answer_mode is not None:
+        update["answer_mode"] = body.answer_mode
+    saved = save_settings(update) if update else get_settings()
+    # Optional live check when a key was just set.
+    check = None
+    key = (saved.get("gemini_api_key") or "").strip()
+    if key and (body.gemini_api_key is not None or body.clear_gemini_key is False):
+        if body.gemini_api_key is not None and body.gemini_api_key.strip():
+            check = verify_gemini(api_key=key, model=saved.get("gemini_model") or None)
+    return {
+        "ok": True,
+        **public_settings(),
+        "gemini_check": check,
+    }
+
+
+@app.get("/api/chats")
+def chats_list():
+    store.ensure_chats_migrated()
+    return {"chats": store.list_chats()}
+
+
+@app.post("/api/chats")
+def chats_create(body: ChatCreate | None = None):
+    store.ensure_chats_migrated()
+    title = body.title if body else None
+    chat = store.create_chat(title=title)
+    return {"ok": True, "chat": chat}
+
+
+@app.patch("/api/chats/{chat_id}")
+def chats_rename(chat_id: str, body: ChatUpdate):
+    chat = store.rename_chat(chat_id, body.title)
+    if not chat:
+        raise HTTPException(status_code=404, detail="Chat not found")
+    return {"ok": True, "chat": chat}
+
+
+@app.delete("/api/chats/{chat_id}")
+def chats_delete(chat_id: str):
+    if not store.delete_chat(chat_id):
+        raise HTTPException(status_code=404, detail="Chat not found")
+    # Always keep at least one chat.
+    if not store.list_chats(limit=1):
+        store.create_chat(title="My files")
+    return {"ok": True}
+
+
+@app.get("/api/chats/{chat_id}/messages")
+def chats_messages(chat_id: str):
+    if not store.get_chat(chat_id):
+        raise HTTPException(status_code=404, detail="Chat not found")
+    return {"messages": store.list_chat_messages(chat_id)}
+
+
+@app.get("/api/chats/{chat_id}/files")
+def chats_files(chat_id: str):
+    if not store.get_chat(chat_id):
+        raise HTTPException(status_code=404, detail="Chat not found")
+    files = store.list_files(chat_id=chat_id)
+    return {"files": files, "library": build_library(files)}
+
+
+@app.post("/api/chats/{chat_id}/detach")
+def chats_detach(chat_id: str, body: ChatDetach):
+    if not store.get_chat(chat_id):
+        raise HTTPException(status_code=404, detail="Chat not found")
+    ok = store.detach_path(chat_id, body.path)
+    return {"ok": ok}
 
 
 @app.get("/api/permissions")
@@ -182,7 +370,7 @@ def rename_files(body: RenameRequest):
     from local_rag.file_actions import RenameOp, apply_renames, clear_pending, get_pending, set_pending
 
     if not load_permissions().get("file_modify"):
-        raise HTTPException(status_code=403, detail="Rename access is off")
+        raise HTTPException(status_code=403, detail="Advanced access is off")
     ops = []
     if body.items:
         for item in body.items:
@@ -208,13 +396,25 @@ def gemini_status():
     return verify_gemini()
 
 
+@app.post("/api/gemini/check")
+def gemini_check(body: SettingsUpdate | None = None):
+    key = None
+    model = None
+    if body:
+        key = body.gemini_api_key
+        model = body.gemini_model
+    return verify_gemini(api_key=key, model=model)
+
+
 @app.get("/api/documents")
 def documents():
     return {"files": store.list_files()}
 
 
 @app.get("/api/library")
-def library():
+def library(chat_id: str | None = None):
+    if chat_id:
+        return build_library(store.list_files(chat_id=chat_id))
     return build_library()
 
 
@@ -230,7 +430,9 @@ def library_filter(
     size_max: int | None = None,
     date_from: str | None = None,
     date_to: str | None = None,
+    chat_id: str | None = None,
 ):
+    scoped = store.list_files(chat_id=chat_id) if chat_id else None
     return {
         "files": filter_library(
             kind=kind,
@@ -243,6 +445,7 @@ def library_filter(
             size_max=size_max,
             date_from=date_from,
             date_to=date_to,
+            files=scoped,
         )
     }
 
@@ -386,6 +589,41 @@ def resume_index():
     return {"ok": True, "state": "running"}
 
 
+class WatchRequest(BaseModel):
+    roots: list[str] = Field(default_factory=list)
+
+
+@app.get("/api/watch")
+def watch_status():
+    from local_rag.indexing import watched_roots, watchdog_available
+
+    return {"available": watchdog_available(), "watching": watched_roots()}
+
+
+@app.post("/api/watch/start")
+def watch_start(body: WatchRequest):
+    from local_rag.indexing import start_watching
+
+    roots_list = [r.strip() for r in body.roots if r and r.strip()]
+    if not roots_list:
+        cfg = load_crawl_config()
+        roots_list = list(cfg.authorized_roots or [])
+    if not roots_list:
+        raise HTTPException(status_code=400, detail="No folders to watch")
+    return start_watching(roots_list, on_event=_log)
+
+
+@app.post("/api/watch/stop")
+def watch_stop(body: WatchRequest | None = None):
+    from local_rag.indexing import stop_watching
+
+    root = None
+    if body and body.roots:
+        root = body.roots[0]
+    stop_watching(root)
+    return {"ok": True}
+
+
 @app.post("/api/index")
 def start_index(body: IndexRequest):
     paths = [p.strip() for p in body.paths if p and p.strip()]
@@ -411,8 +649,15 @@ def start_index(body: IndexRequest):
         try:
             from local_rag import store as store_mod
 
+            chat_id = (body.chat_id or "").strip() or None
+            if chat_id and not store_mod.get_chat(chat_id):
+                raise ValueError("Chat not found — open or create a chat first")
+
             if paths:
-                job_id = store_mod.enqueue_job("index_paths", {"paths": paths})
+                job_id = store_mod.enqueue_job(
+                    "index_paths",
+                    {"paths": paths, "chat_id": chat_id},
+                )
                 _log(f"Queued add #{job_id}")
                 stats = index_paths(
                     paths,
@@ -420,15 +665,27 @@ def start_index(body: IndexRequest):
                     should_cancel=_should_cancel_job,
                     on_progress=_set_progress,
                 )
+                if chat_id and not _should_cancel_job():
+                    attached = store_mod.attach_paths(chat_id, [str(p) for p in paths])
+                    _log(f"Attached {attached} file(s) to this chat")
+                    stats = {**(stats or {}), "attached": attached, "chat_id": chat_id}
                 store_mod.update_job(
                     job_id,
                     state="cancelled" if _should_cancel_job() else "done",
                 )
             else:
-                limit = min(int(body.max_files or 80), 120)
+                # None / 0 = unlimited discovery; process in pipeline batches.
+                limit = body.max_files
+                if limit is not None and int(limit) <= 0:
+                    limit = None
                 job_id = store_mod.enqueue_job(
                     "index_folder",
-                    {"root": folder, "max_files": limit, "purge_missing": body.purge_missing},
+                    {
+                        "root": folder,
+                        "max_files": limit,
+                        "purge_missing": body.purge_missing,
+                        "chat_id": chat_id,
+                    },
                 )
                 _log(f"Queued add #{job_id}")
                 if body.purge_missing:
@@ -439,6 +696,7 @@ def start_index(body: IndexRequest):
                         max_files=limit,
                         on_event=_log,
                         should_cancel=_should_cancel_job,
+                        hard_delete=False,
                     )
                 else:
                     stats = index_folder(
@@ -449,6 +707,22 @@ def start_index(body: IndexRequest):
                         should_cancel=_should_cancel_job,
                         on_progress=_set_progress,
                     )
+                if chat_id and not _should_cancel_job():
+                    # Attach every discovered path under this folder that exists in the index.
+                    prefix = str(Path(folder).expanduser().resolve())
+                    to_attach = [
+                        row["path"]
+                        for row in store_mod.list_files()
+                        if row["path"] == prefix or row["path"].startswith(prefix + "/")
+                    ]
+                    attached = store_mod.attach_paths(chat_id, to_attach)
+                    _log(f"Attached {attached} file(s) from this folder to the chat")
+                    stats = {**(stats or {}), "attached": attached, "chat_id": chat_id}
+                if body.watch and folder:
+                    from local_rag.indexing import start_watching
+
+                    watch_stats = start_watching([folder], on_event=_log)
+                    stats = {**(stats or {}), "watch": watch_stats}
                 store_mod.update_job(
                     job_id,
                     state="cancelled" if _should_cancel_job() else "done",
@@ -514,24 +788,33 @@ def query(body: QueryRequest):
     if not question:
         raise HTTPException(status_code=400, detail="Type something to search")
     kind = None if not body.kind or body.kind == "any" else body.kind
+    chat_id = (body.chat_id or body.session_id or "").strip() or None
+    if chat_id and not store.get_chat(chat_id):
+        # Auto-create missing chat id from client so sessions stay durable.
+        store.create_chat(title="New chat", chat_id=chat_id)
+    if chat_id:
+        store.append_chat_message(chat_id, "user", question)
     result = ask_verified(
         question,
         k=max(body.k, 8),
-        session_id=body.session_id,
+        session_id=chat_id or body.session_id,
+        chat_id=chat_id,
         kind=kind,
         country=body.country or None,
         year=body.year or None,
         city=body.city or None,
     )
     hits = _apply_source_filters(result.get("sources") or [], body)[: body.k]
-    mode = (body.mode or "local").lower()
+    mode = resolved_answer_mode(body.mode)
+    gemini_key = resolved_gemini_key(body.gemini_api_key)
     if mode in {"auto", "default", ""}:
-        mode = "gemini" if gemini_configured() else "local"
+        mode = "gemini" if gemini_key else "local"
     payload = {
         "mode": mode,
         "question": question,
         "resolved_question": result.get("resolved_question"),
         "session_id": result.get("session_id"),
+        "chat_id": chat_id or result.get("chat_id"),
         "language": result.get("language"),
         "intent": result.get("intent"),
         "confidence": result.get("confidence"),
@@ -550,37 +833,50 @@ def query(body: QueryRequest):
         "permissions": load_permissions(),
     }
 
-    if mode in {"local", "verified"}:
-        return payload
+    if mode not in {"local", "verified"} and not (result.get("abstained") or not hits):
+        if mode in {"gemini", "ai"}:
+            if gemini_key:
+                try:
+                    prefs = get_settings()
+                    payload["answer"] = call_gemini(
+                        question,
+                        hits,
+                        api_key=gemini_key,
+                        model=body.gemini_model or prefs.get("gemini_model") or default_model(),
+                    )
+                    payload["llm_used"] = True
+                    payload["llm_provider"] = "gemini"
+                except Exception as exc:
+                    payload["llm_error"] = str(exc)
+        elif mode == "llm":
+            request_body = llm_request_body(question, hits, body.llm_model)
+            try:
+                payload["answer"] = call_llm(
+                    body.llm_base_url, body.llm_model, body.llm_api_key, request_body
+                )
+                payload["llm_used"] = True
+                payload["llm_provider"] = "openai_compatible"
+            except Exception as exc:
+                payload["llm_error"] = str(exc)
+        elif mode not in {"local", "verified", "gemini", "ai", "llm"}:
+            raise HTTPException(status_code=400, detail=f"Unknown mode: {body.mode}")
 
-    if result.get("abstained") or not hits:
-        return payload
-
-    if mode in {"gemini", "ai"}:
-        if not gemini_configured():
-            return payload
-        try:
-            payload["answer"] = call_gemini(
-                question,
-                hits,
-                model=body.gemini_model or default_model(),
-            )
-            payload["llm_used"] = True
-            payload["llm_provider"] = "gemini"
-        except Exception as exc:
-            payload["llm_error"] = str(exc)
-        return payload
-
-    if mode == "llm":
-        request_body = llm_request_body(question, hits, body.llm_model)
-        try:
-            payload["answer"] = call_llm(
-                body.llm_base_url, body.llm_model, body.llm_api_key, request_body
-            )
-            payload["llm_used"] = True
-            payload["llm_provider"] = "openai_compatible"
-        except Exception as exc:
-            payload["llm_error"] = str(exc)
-        return payload
-
-    raise HTTPException(status_code=400, detail=f"Unknown mode: {body.mode}")
+    if chat_id:
+        store.append_chat_message(
+            chat_id,
+            "assistant",
+            payload.get("answer") or "",
+            meta={
+                "sources": [
+                    {"path": h.get("path"), "name": h.get("name"), "kind": h.get("kind")}
+                    for h in (payload.get("sources") or [])[:12]
+                ],
+                "intent": result.get("intent"),
+                "llm_used": bool(payload.get("llm_used")),
+                "needs_access": bool(result.get("needs_access")),
+                "access_kind": result.get("access_kind"),
+                "needs_confirm": bool(result.get("needs_confirm")),
+                "rename_plan": result.get("rename_plan") or [],
+            },
+        )
+    return payload

@@ -128,6 +128,7 @@ def _doc_candidates(
     prepared,
     k: int,
     trip_hints: dict | None = None,
+    allowed_paths: set[str] | None = None,
 ) -> tuple[
     list[tuple[str, float]],
     list[tuple[str, float]],
@@ -148,6 +149,8 @@ def _doc_candidates(
 
     index = get_index()
     rows = index.rows
+    if allowed_paths is not None:
+        rows = [row for row in rows if row["path"] in allowed_paths]
     if not rows:
         return dense_ranking, lexical_ranking, legacy_ranking, fts_ranking, meta_by_id
 
@@ -230,6 +233,7 @@ def _doc_candidates(
         country=hints.get("country"),
         year=hints.get("year"),
         city=hints.get("city"),
+        allowed_paths=allowed_paths,
     )
     path_to_ids: dict[str, list[str]] = {}
     for doc_id, meta in meta_by_id.items():
@@ -244,7 +248,7 @@ def _doc_candidates(
             legacy_ranking.append((doc_id, float(score)))
 
     # FTS5 keyword search over chunk text + filename.
-    for hit in store.fts_search(question, k=k):
+    for hit in store.fts_search(question, k=k, allowed_paths=allowed_paths):
         for doc_id in path_to_ids.get(hit["path"], [])[:1]:
             fts_ranking.append((doc_id, float(hit["score"])))
             meta_by_id[doc_id]["fts_score"] = float(hit["score"])
@@ -328,47 +332,602 @@ def _friendly_folder(path: str) -> str:
     return parent or "your files"
 
 
+def _is_greeting(question: str) -> bool:
+    q = (question or "").strip().lower()
+    if not q or len(q) > 40:
+        return False
+    return bool(
+        re.fullmatch(
+            r"(hi|hello|hey|yo|sup|hiya|good\s+(morning|afternoon|evening))([!. ]*)?",
+            q,
+        )
+    )
+
+
+def _wants_chat_overview(question: str) -> bool:
+    """True for 'what's in this chat/folder' / list-all style questions."""
+    q = (question or "").lower().strip()
+    if _wants_file_metadata(q):
+        return False
+    patterns = (
+        r"\b(what('s| is| are)|whats)\b.+\b(in (this|the) )?(folder|chat|library)\b",
+        r"\b(general|overall|main)?\s*(content|contents|overview|summary)\b.+\b(files?|folder|chat)\b",
+        r"\b(content|contents)\b.+\b(of|in)\b.+\b(files?|folder|chat)\b",
+        r"\b(list|show|see)\b.+\b(all )?(my )?(the )?files\b",
+        r"\bwhat files\b",
+        r"\bfiles (do i|are|in this)\b",
+        r"\bwhat('s| is) (stored|indexed|attached)\b",
+        r"\bgive me (an )?overview\b",
+        r"\bwhat (kind|kinds|type|types) of (files|content|contents)\b",
+        # Vague “what’s this about / what’s here” → inventory, not doc body search.
+        r"\bwhat('s| is) (this|it|that) (chat|folder|library|collection)?\s*(all )?about\b",
+        r"\bwhat('s| is) (this|these|here)\b\??$",
+        r"\bwhat('s| is) here\b",
+        r"\bwhat do (i|we) have (here|in (this|the) (chat|folder))?\b",
+        r"\b(describe|explain) (this|the) (chat|folder|library|collection)\b",
+        r"\b(these|those) (files|photos|pictures|images)\b.+\babout\b",
+        r"\babout (these|those|my) (files|photos|pictures|images)\b",
+    )
+    return any(re.search(pat, q) for pat in patterns)
+
+
+def _chat_is_photo_heavy(files: list[dict] | None) -> bool:
+    if not files:
+        return False
+    images = sum(1 for f in files if (f.get("kind") or "").lower() == "image")
+    return images >= max(1, int(len(files) * 0.6))
+
+
+def _wants_file_metadata(question: str) -> bool:
+    """True when asking about dates, sizes, EXIF-ish fields, properties, tags."""
+    q = (question or "").lower()
+    patterns = (
+        r"\bmeta ?data\b",
+        r"\b(file )?properties\b",
+        r"\bexif\b",
+        r"\b(when|what date|which date|what year)\b.+\b(taken|modified|created|dated|from)\b",
+        r"\b(taken|modified|created|dated)\b.+\b(when|date|year)\b",
+        r"\bdates?\b.+\b(on|of|for)\b.+\b(photos?|files?|images?|videos?)\b",
+        r"\b(how big|file sizes?|how large|disk space)\b",
+        r"\b(sizes?|duration|lengths?)\b.+\b(files?|photos?|videos?|clips?)\b",
+        r"\b(device|camera|location|gps|country|city)\b.+\b(files?|photos?|images?)\b",
+        r"\b(where|which (country|city|place))\b.+\b(photos?|files?|taken)\b",
+        r"\b(scene tags?|visual tags?|ocr)\b",
+        r"\btell me about (the )?(file )?(metadata|properties|details)\b",
+        r"\bdetails (about|on|for)\b.+\b(files?|photos?)\b",
+    )
+    return any(re.search(pat, q) for pat in patterns)
+
+
+def _format_bytes(size: int | float | None) -> str:
+    try:
+        n = float(size or 0)
+    except (TypeError, ValueError):
+        return "unknown size"
+    if n < 1024:
+        return f"{int(n)} B"
+    if n < 1024 * 1024:
+        return f"{n / 1024:.1f} KB"
+    if n < 1024 * 1024 * 1024:
+        return f"{n / (1024 * 1024):.1f} MB"
+    return f"{n / (1024 * 1024 * 1024):.2f} GB"
+
+
+def _scene_tags_from_preview(preview: str | None) -> str:
+    text = preview or ""
+    m = re.search(r"Visual scene tags:\s*(.+)", text, re.I)
+    if m:
+        return m.group(1).strip()
+    return ""
+
+
+def _metadata_focus(question: str) -> str:
+    q = (question or "").lower()
+    if re.search(r"\b(size|sizes|how big|how large|disk)\b", q):
+        return "size"
+    if re.search(r"\b(dates?|when|taken|modified|created|year)\b", q):
+        return "date"
+    if re.search(r"\b(location|gps|country|city|where|place)\b", q):
+        return "place"
+    if re.search(r"\b(tag|scene|ocr|visual)\b", q):
+        return "tags"
+    if re.search(r"\b(duration|length|how long)\b", q):
+        return "duration"
+    return "all"
+
+
+def _chat_metadata_answer(files: list[dict], question: str, language: str) -> tuple[str, list[dict]]:
+    """Answer from structured file metadata already stored in SQLite."""
+    if not files:
+        msg = (
+            "This chat doesn’t have any files yet, so there’s no metadata to show."
+            if language != "am"
+            else "ይህ ውይይት ፋይል የለውም።"
+        )
+        return msg, []
+
+    focus = _metadata_focus(question)
+    dates = sorted({(f.get("captured_at") or "")[:10] for f in files if f.get("captured_at")})
+    time_sources = sorted({(f.get("time_source") or "unknown") for f in files})
+    places = sorted(
+        {
+            ", ".join(p for p in (f.get("city"), f.get("country")) if p)
+            for f in files
+            if f.get("city") or f.get("country")
+        }
+    )
+    places = [p for p in places if p]
+    sizes = [int(f.get("size") or 0) for f in files]
+    total_size = sum(sizes)
+    by_kind: dict[str, int] = {}
+    for f in files:
+        kind = (f.get("kind") or "other").lower()
+        by_kind[kind] = by_kind.get(kind, 0) + 1
+
+    lines: list[str] = []
+    if focus == "date":
+        if dates:
+            src = time_sources[0] if len(time_sources) == 1 else "mixed sources"
+            src_label = {
+                "file_modified": "file modified time",
+                "exif": "photo EXIF",
+                "filename": "the filename",
+            }.get(src, src.replace("_", " "))
+            if len(dates) == 1:
+                lines.append(f"These files are dated {dates[0]} (from {src_label}).")
+            else:
+                lines.append(
+                    f"Dates in this chat range from {dates[0]} to {dates[-1]} "
+                    f"({len(dates)} distinct days, from {src_label})."
+                )
+        else:
+            lines.append("Shelf doesn’t have dates recorded for these files yet.")
+    elif focus == "size":
+        biggest = max(files, key=lambda f: int(f.get("size") or 0))
+        lines.append(
+            f"Together these {len(files)} files are about {_format_bytes(total_size)}. "
+            f"The largest is “{biggest.get('name') or 'a file'}” "
+            f"({_format_bytes(biggest.get('size'))})."
+        )
+    elif focus == "place":
+        if places:
+            lines.append("Places linked to files in this chat: " + "; ".join(places[:8]) + ".")
+        else:
+            lines.append(
+                "No country or city metadata is attached to these files "
+                "(common for screenshots, downloads, or images without GPS)."
+            )
+    elif focus == "duration":
+        timed = [f for f in files if f.get("duration")]
+        if timed:
+            lines.append(f"{len(timed)} file(s) have duration metadata:")
+            for f in timed[:6]:
+                lines.append(
+                    f"• {f.get('name')}: {f.get('duration')}"
+                )
+        else:
+            lines.append("No duration metadata is stored for these files.")
+    elif focus == "tags":
+        tagged = [(f, _scene_tags_from_preview(f.get("preview"))) for f in files]
+        tagged = [(f, t) for f, t in tagged if t]
+        if tagged:
+            lines.append("Visual scene tags Shelf found:")
+            for f, tags in tagged[:8]:
+                lines.append(f"• {f.get('name')}: {tags}")
+        else:
+            lines.append("No visual scene tags are stored for these files yet.")
+    else:
+        kind_bits = []
+        for kind, n in sorted(by_kind.items(), key=lambda kv: (-kv[1], kv[0])):
+            label = _friendly_kind(kind)
+            if n != 1 and not label.endswith("s"):
+                label = {
+                    "photo": "photos",
+                    "video": "videos",
+                    "note": "notes",
+                    "PDF": "PDFs",
+                    "document": "documents",
+                    "file": "files",
+                }.get(label, label + "s")
+            kind_bits.append(f"{n} {label}")
+        lines.append(
+            f"Here’s the metadata Shelf has for the {len(files)} files in this chat."
+        )
+        lines.append("Types: " + ", ".join(kind_bits) + ".")
+        if dates:
+            src = time_sources[0] if len(time_sources) == 1 else "mixed sources"
+            src_label = {
+                "file_modified": "file modified time",
+                "exif": "photo EXIF",
+            }.get(src, src.replace("_", " "))
+            if len(dates) == 1:
+                lines.append(f"Dates: {dates[0]} (from {src_label}).")
+            else:
+                lines.append(f"Dates: {dates[0]} → {dates[-1]} (from {src_label}).")
+        lines.append(f"Total size: about {_format_bytes(total_size)}.")
+        if places:
+            lines.append("Places: " + "; ".join(places[:6]) + ".")
+        else:
+            lines.append("Places: none recorded.")
+        lines.append("Sample with details:")
+
+    # Sample rows always useful as sources / detail lines.
+    sample = files[:8]
+    if focus in {"all", "date", "size", "tags", "place", "duration"}:
+        detail_lines = []
+        for i, f in enumerate(sample, start=1):
+            name = f.get("name") or "file"
+            bits = [_friendly_kind(f.get("kind"))]
+            if f.get("captured_at"):
+                bits.append((f.get("captured_at") or "")[:10])
+            if f.get("size"):
+                bits.append(_format_bytes(f.get("size")))
+            place = ", ".join(p for p in (f.get("city"), f.get("country")) if p)
+            if place:
+                bits.append(place)
+            if f.get("device"):
+                bits.append(f"device {f.get('device')}")
+            if f.get("duration"):
+                bits.append(f"duration {f.get('duration')}")
+            tags = _scene_tags_from_preview(f.get("preview"))
+            if tags and focus in {"all", "tags"}:
+                bits.append(f"tags: {tags}")
+            detail_lines.append(f"{i}. {name} — " + " · ".join(bits))
+        if focus == "all":
+            lines.extend(detail_lines)
+        elif focus in {"date", "size"} and len(lines) < 4:
+            lines.append("Examples:")
+            lines.extend(detail_lines[:5])
+
+    if len(files) > len(sample) and focus == "all":
+        lines.append(f"…and {len(files) - len(sample)} more. Click a file name below to open one.")
+
+    sources = [
+        {
+            **f,
+            "source_type": "document",
+            "text": (
+                f"File: {f.get('name')}\n"
+                f"Type: {f.get('kind')}\n"
+                f"Time: {f.get('captured_at')} (from {f.get('time_source')})\n"
+                f"Size: {_format_bytes(f.get('size'))}\n"
+                f"Place: {', '.join(p for p in (f.get('city'), f.get('country')) if p) or 'unknown'}"
+            ),
+            "match_reasons": ["File metadata"],
+        }
+        for f in sample
+    ]
+    return "\n".join(lines), sources
+
+
+def _wants_file_content(question: str) -> bool:
+    """True when the user asks what a document is about / says, not just where it is."""
+    q = (question or "").lower()
+    if _wants_chat_overview(q) or _wants_file_metadata(q):
+        return False
+    patterns = (
+        r"\bwhat\s+(is|are|was|were)\b.+\b(on|about|for)\b",
+        r"\bwhat\s+(does|did)\b.+\b(say|talk about|cover|discuss)\b",
+        r"\b(about|regarding|concerning)\b.+\b(statement|sop|essay|letter|cv|resume|transcript|document|file)\b",
+        r"\b(summarize|summary|summarise)\b",
+        r"\b(topic|theme|focus|purpose)\b.+\b(of|in)\b",
+        r"\b(content|contents)\b.+\b(of|in)\b",
+        r"\btell me (what|about)\b",
+        # Named-doc “what’s this about” stays content; bare “what’s this about” is overview.
+        r"\bwhat('s| is) (it|this|that) about\b.+\b(file|pdf|doc|essay|sop|letter|cv|resume)\b",
+        r"\bwhat('s| is) .{0,40}\b(file|pdf|document|essay|sop|letter|cv|resume)\b.{0,20}\babout\b",
+        r"\bon what\b",
+        r"\babout what\b",
+    )
+    return any(re.search(pat, q) for pat in patterns)
+
+
+def _chat_overview_answer(files: list[dict], language: str) -> tuple[str, list[dict]]:
+    """Summarize the files attached to this chat (no semantic match required)."""
+    if not files:
+        msg = (
+            "This chat doesn’t have any files yet. "
+            "Open Add, attach a file or folder to this chat, then ask again."
+            if language != "am"
+            else "ይህ ውይይት እስካሁን ፋይል የለውም። Add ን በመክፈት ፋይል ወይም አቃፊ ያክሉ።"
+        )
+        return msg, []
+
+    by_kind: dict[str, list[dict]] = {}
+    for row in files:
+        kind = (row.get("kind") or "other").lower()
+        by_kind.setdefault(kind, []).append(row)
+
+    order = ["pdf", "docx", "text", "pptx", "xlsx", "image", "video", "audio", "other"]
+    labels = {
+        "image": ("photo", "photos"),
+        "video": ("video", "videos"),
+        "audio": ("audio file", "audio files"),
+        "pdf": ("PDF", "PDFs"),
+        "docx": ("document", "documents"),
+        "pptx": ("presentation", "presentations"),
+        "xlsx": ("spreadsheet", "spreadsheets"),
+        "text": ("note", "notes"),
+        "other": ("other file", "other files"),
+    }
+    kind_bits = []
+    for kind in order:
+        rows = by_kind.get(kind) or []
+        if not rows:
+            continue
+        one, many = labels.get(kind, ("file", "files"))
+        label = one if len(rows) == 1 else many
+        kind_bits.append(f"{len(rows)} {label}")
+
+    total = len(files)
+    dates = sorted({(f.get("captured_at") or "")[:10] for f in files if f.get("captured_at")})
+    places = sorted(
+        {
+            ", ".join(p for p in (f.get("city"), f.get("country")) if p)
+            for f in files
+            if f.get("city") or f.get("country")
+        }
+    )
+    tag_counts: dict[str, int] = {}
+    for f in files:
+        tags = _scene_tags_from_preview(f.get("preview"))
+        if not tags:
+            continue
+        for raw in re.split(r"[,;|/]+", tags):
+            tag = raw.strip().lower()
+            if len(tag) < 3:
+                continue
+            tag_counts[tag] = tag_counts.get(tag, 0) + 1
+    top_tags = [t for t, _ in sorted(tag_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:6]]
+
+    if language == "am":
+        lines = [f"በዚህ ውይይት {total} ፋይሎች አሉ ({', '.join(kind_bits)})."]
+    else:
+        lines = [
+            f"This chat has {total} file{'s' if total != 1 else ''}: "
+            + ", ".join(kind_bits)
+            + "."
+        ]
+        about_bits = []
+        if places:
+            about_bits.append("places like " + "; ".join(places[:4]))
+        if dates:
+            if len(dates) == 1:
+                about_bits.append(f"dated around {dates[0]}")
+            else:
+                about_bits.append(f"spanning {dates[0]} → {dates[-1]}")
+        if top_tags:
+            about_bits.append("visual themes: " + ", ".join(top_tags))
+        if about_bits:
+            lines.append("Roughly, it’s about " + "; ".join(about_bits) + ".")
+        lines.append("Here’s a sample of what’s here:")
+
+    # Prefer a diverse sample across kinds; skip duplicate display names.
+    sample: list[dict] = []
+    seen_names: set[str] = set()
+    for kind in order:
+        for row in by_kind.get(kind, []):
+            name = (row.get("name") or "").lower()
+            if name and name in seen_names:
+                continue
+            if name:
+                seen_names.add(name)
+            sample.append(row)
+            if len([s for s in sample if (s.get("kind") or "").lower() == kind]) >= 3:
+                break
+        if len(sample) >= 8:
+            break
+    if len(sample) < 5:
+        for row in files:
+            name = (row.get("name") or "").lower()
+            if name and name in seen_names:
+                continue
+            if name:
+                seen_names.add(name)
+            sample.append(row)
+            if len(sample) >= 8:
+                break
+
+    for i, row in enumerate(sample[:8], start=1):
+        hit = {
+            **row,
+            "source_type": "document",
+            "text": row.get("preview") or f"File: {row.get('name')}",
+        }
+        lines.append(f"{i}. {_describe_hit(hit, sentence=True)}")
+
+    if total > len(sample):
+        lines.append(
+            f"…and {total - len(sample)} more. Open Library to browse everything, "
+            "or click a file name below."
+            if language != "am"
+            else f"…እና ሌሎች {total - len(sample)}።"
+        )
+    else:
+        lines.append("Click a file name below to open one.")
+
+    sources = [
+        {
+            **row,
+            "source_type": "document",
+            "text": row.get("preview") or f"File: {row.get('name')}",
+            "match_reasons": ["Chat overview"],
+        }
+        for row in sample[:8]
+    ]
+    return "\n".join(lines), sources
+
+
+def _is_metadata_card(text: str) -> bool:
+    t = (text or "").strip()
+    return t.startswith("File:") or t.startswith("Interpreted metadata")
+
+
+def _pick_content_hits(question: str, hits: list[dict]) -> list[dict]:
+    """Prefer document chunks with real body text for content questions."""
+    q_terms = {
+        t
+        for t in re.findall(r"[a-z0-9]{3,}", (question or "").lower())
+        if t not in {"the", "and", "for", "what", "about", "my", "on", "is", "are", "does", "did"}
+    }
+    docs = []
+    for idx, hit in enumerate(hits):
+        kind = (hit.get("kind") or "").lower()
+        text = (hit.get("text") or hit.get("answer_en") or "").strip()
+        if kind in {"image", "video", "audio"}:
+            continue
+        if _is_metadata_card(text):
+            continue
+        if len(text) < 40:
+            continue
+        name = (hit.get("name") or Path(hit.get("path") or "").name).lower()
+        name_l = name.replace("_", " ").replace("-", " ")
+        name_score = sum(1 for t in q_terms if t in name_l)
+        # Boost common SOP / essay markers in the filename.
+        for marker in ("statement", "purpose", "sop", "essay", "recommendation", "transcript", "cv", "resume"):
+            if marker in name_l and marker in q_terms:
+                name_score += 2
+        ordinal = hit.get("ordinal")
+        try:
+            ordinal_key = int(ordinal) if ordinal is not None else idx
+        except (TypeError, ValueError):
+            ordinal_key = idx
+        docs.append((name_score, -ordinal_key, hit))
+    docs.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    if not docs:
+        return [h for h in hits if not _is_metadata_card(h.get("text") or "")][:3] or hits[:1]
+    # Keep chunks from the best-matching file first, in reading order.
+    best_path = docs[0][2].get("path")
+    same = [h for _, _, h in docs if h.get("path") == best_path]
+    same.sort(key=lambda h: int(h["ordinal"]) if h.get("ordinal") is not None else 0)
+    other = [h for _, _, h in docs if h.get("path") != best_path]
+    return (same + other)[:4]
+
+
+def _clean_excerpt(text: str) -> str:
+    """Turn raw chunk text into readable prose."""
+    cleaned = text or ""
+    cleaned = re.sub(r"[#*_`]+", " ", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    # Drop leftover markdown section labels like "Overview :"
+    cleaned = re.sub(r"^(Overview|Summary|Introduction)\s*[:.\-]\s*", "", cleaned, flags=re.I)
+    return cleaned.strip()
+
+
+def _friendly_kind(kind: str | None) -> str:
+    return {
+        "image": "photo",
+        "video": "video",
+        "audio": "audio file",
+        "pdf": "PDF",
+        "docx": "document",
+        "pptx": "presentation",
+        "xlsx": "spreadsheet",
+        "text": "note",
+        "other": "file",
+    }.get((kind or "").lower(), "file")
+
+
+def _sentence_case(text: str) -> str:
+    text = (text or "").strip()
+    if not text:
+        return text
+    return text[0].upper() + text[1:]
+
+
+def _describe_hit(hit: dict, *, sentence: bool = False) -> str:
+    """One natural phrase or sentence about a file hit."""
+    name = hit.get("name") or Path(hit.get("path") or "").name or "an untitled file"
+    kind = _friendly_kind(hit.get("kind"))
+    folder = _friendly_folder(hit.get("path") or "")
+    place = ", ".join(p for p in (hit.get("city"), hit.get("country")) if p)
+    when = (hit.get("captured_at") or "")[:10]
+    article = "an" if kind[:1].lower() in "aeiou" else "a"
+    parts = [f"{article} {kind} called “{name}”"]
+    if folder:
+        parts.append(f"in your {folder} folder")
+    if place:
+        parts.append(f"linked with {place}")
+    if when:
+        parts.append(f"dated {when}")
+    phrase = " ".join(parts)
+    if sentence:
+        return _sentence_case(phrase) + "."
+    return phrase
+
+
+def _content_file_answer(question: str, hits: list[dict], language: str) -> str:
+    """Answer from document text when the user asks about content."""
+    picked = _pick_content_hits(question, hits)
+    if not picked:
+        return _template_file_answer(question, hits, language)
+    best = picked[0]
+    name = best.get("name") or Path(best.get("path") or "").name or "that file"
+    path = best.get("path")
+    body_parts = []
+    for hit in picked:
+        if path and hit.get("path") != path:
+            continue
+        text = (hit.get("text") or hit.get("answer_en") or "").strip()
+        if text and not _is_metadata_card(text):
+            body_parts.append(text)
+    body = "\n".join(body_parts).strip()
+    if not body:
+        body = (best.get("text") or best.get("preview") or "").strip()
+    if not body or _is_metadata_card(body):
+        return _template_file_answer(question, hits, language)
+
+    compact = _clean_excerpt(body)
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", compact) if s.strip()]
+    # Prefer complete sentences; take 2–3.
+    snippet = " ".join(sentences[:3]).strip()
+    if len(snippet) > 520:
+        snippet = snippet[:517].rsplit(" ", 1)[0].rstrip(",;:") + "."
+    if snippet and snippet[-1] not in ".!?":
+        snippet += "."
+
+    folder = _friendly_folder(best.get("path") or "")
+    kind = _friendly_kind(best.get("kind"))
+    if language == "am":
+        where = f" በ{folder}" if folder else ""
+        return f"ከ“{name}”{where} የሚከተለውን አገኘሁ። {snippet}"
+
+    lead = f"Your {kind} “{name}”"
+    if folder:
+        lead += f" in {folder}"
+    lead += " is mainly about this:"
+    return (
+        f"{lead}\n\n{snippet}\n\n"
+        "Click a file name below to open it and read the rest."
+    )
+
+
 def _template_file_answer(question: str, hits: list[dict], language: str) -> str:
     if not hits:
         return (
-            "I couldn’t find a matching file. Try different words, or add more files above."
+            "I couldn’t find a matching file for that. "
+            "Try different words, or add more files to this chat."
             if language != "am"
-            else "ተመሳሳይ ፋይል አላገኘሁም። ሌላ ቃል ይሞክሩ ወይም ከላይ ተጨማሪ ፋይሎች ያክሉ።"
+            else "ተመሳሳይ ፋይል አላገኘሁም። ሌላ ቃል ይሞክሩ ወይም ለዚህ ውይይት ተጨማሪ ፋይሎች ያክሉ።"
         )
-    n = min(5, len(hits))
+    shown = hits[:5]
+    n = len(shown)
     if language == "am":
-        lines = [f"እነዚህን {n} ፋይሎች አገኘሁ፦"]
-    else:
-        lines = [f"I found {n} file{'s' if n != 1 else ''} that look relevant:"]
-    for i, hit in enumerate(hits[:5], start=1):
-        name = hit.get("name") or (hit.get("path") or "").split("/")[-1] or f"File {i}"
-        path = (hit.get("path") or "").strip()
-        folder = _friendly_folder(path)
-        kind = {
-            "image": "photo",
-            "video": "video",
-            "pdf": "PDF",
-            "docx": "document",
-            "text": "note",
-        }.get(hit.get("kind") or "", "file")
-        place = ", ".join(p for p in (hit.get("city"), hit.get("country")) if p)
-        when = (hit.get("captured_at") or "")[:10]
-        bits = [kind]
-        if place:
-            bits.append(place)
-        if when:
-            bits.append(when)
-        detail = ", ".join(bits)
-        if language == "am":
-            lines.append(f"{i}. {name} ({detail})")
-            if folder:
-                lines.append(f"   የት: {folder}" + (f" — {path}" if path else ""))
-        else:
-            lines.append(f"{i}. {name} ({detail})")
-            if folder:
-                lines.append(f"   Where: in your {folder} folder")
-    if language != "am":
-        lines.append("Use Open on a result below to view the file.")
+        lines = [f"እነዚህን {n} ፋይሎች አገኘሁ።"]
+        for i, hit in enumerate(shown, start=1):
+            lines.append(f"{i}. {_describe_hit(hit)}.")
+        return "\n".join(lines)
+
+    if n == 1:
+        return (
+            f"Here’s the best match I found: {_describe_hit(shown[0])}. "
+            "You can open it below."
+        )
+
+    lines = [f"I found {n} files that match what you asked for."]
+    for i, hit in enumerate(shown, start=1):
+        lines.append(f"{i}. {_describe_hit(hit, sentence=True)}")
+    lines.append("Open any result below to view the original file.")
     return "\n".join(lines)
 
 
@@ -376,16 +935,169 @@ def retrieve_verified(
     question: str,
     *,
     session_id: str | None = None,
+    chat_id: str | None = None,
     k: int = 5,
     prefer_kb: bool = True,
     kind: str | None = None,
     country: str | None = None,
     year: str | None = None,
     city: str | None = None,
+    allowed_paths: set[str] | None = None,
 ) -> dict:
-    session = conversation.get_or_create(session_id)
-    resolved = conversation.resolve_followup(question, session)
-    prepared = prepare_query(resolved["resolved_question"], intent_hints=[resolved["intent"]] if resolved.get("intent") else None)
+    # chat_id is the durable conversation key; session_id kept for compat.
+    sid = chat_id or session_id
+    if allowed_paths is None and chat_id:
+        allowed_paths = set(store.list_chat_paths(chat_id))
+    session = conversation.get_or_create(sid)
+    prefer_files = bool(allowed_paths) or bool(chat_id)
+    resolved = conversation.resolve_followup(question, session, prefer_files=prefer_files)
+    # Drop sticky KB health intents when this chat has files.
+    if prefer_files and resolved.get("intent") in conversation.KB_STICKY_BLOCKLIST:
+        resolved = {**resolved, "intent": None}
+    prepared = prepare_query(
+        resolved["resolved_question"],
+        intent_hints=[resolved["intent"]] if resolved.get("intent") else None,
+    )
+
+    if allowed_paths is not None and len(allowed_paths) == 0:
+        empty_msg = (
+            "This chat doesn’t have any files yet. "
+            "Open Add, attach a file or folder to this chat, then ask again."
+        )
+        conversation.remember(
+            session,
+            intent="file_lookup",
+            category=None,
+            entry_id=None,
+            language=prepared.language,
+            question=question,
+            answer_preview=empty_msg,
+        )
+        return {
+            "question": question,
+            "resolved_question": resolved["resolved_question"],
+            "answer": empty_msg,
+            "sources": [],
+            "abstained": True,
+            "confidence": 0.0,
+            "language": prepared.language,
+            "intent": "file_lookup",
+            "session_id": session.session_id,
+            "chat_id": chat_id or session.session_id,
+            "llm_used": False,
+            "stages": {"conversation": resolved, "empty_chat": True},
+        }
+
+    # Short greetings shouldn't run a failed semantic search.
+    if _is_greeting(question):
+        n = len(allowed_paths) if allowed_paths is not None else 0
+        if allowed_paths is None:
+            try:
+                with store.connect() as conn:
+                    n = int(conn.execute("SELECT COUNT(*) FROM files").fetchone()[0])
+            except Exception:
+                n = 0
+        if n:
+            greet = (
+                f"Hi — this chat has {n} file{'s' if n != 1 else ''}. "
+                "Ask what’s in the folder, name a file, or open Library to browse."
+                if prepared.language != "am"
+                else f"ሰላም — በዚህ ውይይት {n} ፋይሎች አሉ። ስለ ፋይሎቹ ይጠይቁ ወይም Library ይክፈቱ።"
+            )
+        else:
+            greet = (
+                "Hi — add a file or folder in Add, then ask me about it."
+                if prepared.language != "am"
+                else "ሰላም — በ Add ፋይል ወይም አቃፊ ያክሉ፣ ከዚያ ይጠይቁኝ።"
+            )
+        conversation.remember(
+            session,
+            intent="greeting",
+            category=None,
+            entry_id=None,
+            language=prepared.language,
+            question=question,
+            answer_preview=greet,
+        )
+        return {
+            "question": question,
+            "resolved_question": resolved["resolved_question"],
+            "answer": greet,
+            "sources": [],
+            "abstained": False,
+            "confidence": 1.0,
+            "language": prepared.language,
+            "intent": "greeting",
+            "session_id": session.session_id,
+            "chat_id": chat_id or session.session_id,
+            "llm_used": False,
+            "stages": {"conversation": resolved, "greeting": True},
+        }
+
+    scoped_files = None
+    if chat_id or allowed_paths is not None:
+        scoped_files = store.list_files(chat_id=chat_id) if chat_id else store.list_files()
+        if allowed_paths is not None:
+            scoped_files = [f for f in scoped_files if f.get("path") in allowed_paths]
+
+    # Metadata / properties / dates / sizes from structured index fields.
+    if _wants_file_metadata(resolved["resolved_question"] or question):
+        files = scoped_files if scoped_files is not None else store.list_files()
+        meta_answer, meta_sources = _chat_metadata_answer(
+            files, resolved["resolved_question"] or question, prepared.language
+        )
+        conversation.remember(
+            session,
+            intent="file_metadata",
+            category=None,
+            entry_id=None,
+            language=prepared.language,
+            question=question,
+            answer_preview=meta_answer,
+        )
+        return {
+            "question": question,
+            "resolved_question": resolved["resolved_question"],
+            "answer": meta_answer,
+            "sources": meta_sources,
+            "abstained": not bool(meta_sources),
+            "confidence": 0.92 if meta_sources else 0.0,
+            "language": prepared.language,
+            "intent": "file_metadata",
+            "session_id": session.session_id,
+            "chat_id": chat_id or session.session_id,
+            "llm_used": False,
+            "stages": {"conversation": resolved, "file_metadata": True},
+        }
+
+    # "What's in this folder / general contents" → inventory of chat files.
+    if _wants_chat_overview(resolved["resolved_question"] or question):
+        scoped = scoped_files if scoped_files is not None else store.list_files()
+        overview, overview_sources = _chat_overview_answer(scoped, prepared.language)
+        conversation.remember(
+            session,
+            intent="chat_overview",
+            category=None,
+            entry_id=None,
+            language=prepared.language,
+            question=question,
+            answer_preview=overview,
+        )
+        return {
+            "question": question,
+            "resolved_question": resolved["resolved_question"],
+            "answer": overview,
+            "sources": overview_sources,
+            "abstained": not bool(overview_sources),
+            "confidence": 0.9 if overview_sources else 0.0,
+            "language": prepared.language,
+            "intent": "chat_overview",
+            "session_id": session.session_id,
+            "chat_id": chat_id or session.session_id,
+            "llm_used": False,
+            "stages": {"conversation": resolved, "chat_overview": True},
+        }
+
     kind_filter = kind if kind and kind != "any" else None
     # Infer media type from wording when the UI filter is still "All types".
     if not kind_filter:
@@ -495,7 +1207,11 @@ def retrieve_verified(
 
     kb_dense, kb_lex, kb_meta = _kb_candidates(prepared, RETRIEVE_CANDIDATES)
     doc_dense, doc_lex, doc_legacy, doc_fts, doc_meta = _doc_candidates(
-        resolved["resolved_question"], prepared, RETRIEVE_CANDIDATES, trip_hints=trip_hints
+        resolved["resolved_question"],
+        prepared,
+        RETRIEVE_CANDIDATES,
+        trip_hints=trip_hints,
+        allowed_paths=allowed_paths,
     )
     if kind_filter:
         # Restrict document pool to the requested media type (e.g. image).
@@ -513,12 +1229,15 @@ def retrieve_verified(
     meta_by_id.update(doc_meta)
     meta_by_id.update(kb_meta)  # KB wins on id collision (none expected)
 
-    has_indexed_files = False
-    try:
-        with store.connect() as conn:
-            has_indexed_files = int(conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]) > 0
-    except Exception:
+    if allowed_paths is not None:
+        has_indexed_files = len(allowed_paths) > 0
+    else:
         has_indexed_files = False
+        try:
+            with store.connect() as conn:
+                has_indexed_files = int(conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]) > 0
+        except Exception:
+            has_indexed_files = False
 
     fileish = (
         routed.intent in {"file_lookup", "trip_search", "metadata_filter", "semantic_search"}
@@ -531,8 +1250,8 @@ def retrieve_verified(
                 "image", "images", "png", "jpg", "jpeg", "screenshot",
                 "video", "invoice", "receipt", "indexed", "wrote", "write",
                 "my notes", "folder", "tour", "trip", "travel", "vacation", "hotel",
-                "booking", "samrawit", "essay", "cv", "resume", "statement",
-                "purpose", "sop", "letter", "shelf", "desktop", "gemini",
+                "booking", "essay", "cv", "resume", "statement",
+                "purpose", "sop", "letter", "shelf", "desktop",
                 "ፋይል", "ሰነድ", "ፎቶ", "ምስል",
             )
         )
@@ -573,8 +1292,8 @@ def retrieve_verified(
     fused = reciprocal_rank_fusion(rankings, k=RRF_K) if rankings else []
     candidates = attach_meta(fused, meta_by_id, limit=RETRIEVE_CANDIDATES)
 
-    # Intent soft filter: if conversation resolved an intent, lift matching KB rows.
-    if resolved.get("intent"):
+    # Intent soft filter: lift matching KB rows — skip when this is a file chat.
+    if resolved.get("intent") and prefer_kb and not fileish:
         for cand in candidates:
             if cand.get("intent") == resolved["intent"]:
                 cand["rrf_score"] = float(cand.get("rrf_score") or 0) + 0.02
@@ -696,12 +1415,84 @@ def retrieve_verified(
     }
 
     answer = None
+    content_q = _wants_file_content(resolved["resolved_question"] or question)
+    # Photo-heavy chats: vague “what’s this about?” style content asks → overview.
+    q_raw = (resolved["resolved_question"] or question or "").lower()
+    vague_about = bool(
+        re.search(r"\bwhat('s| is) (it|this|that|these|those)?\s*(all )?about\b", q_raw)
+        or re.search(r"\btell me about (this|these|those|them)\b", q_raw)
+    )
+    if (
+        vague_about
+        and scoped_files is not None
+        and _chat_is_photo_heavy(scoped_files)
+        and not _wants_file_metadata(q_raw)
+    ):
+        overview, overview_sources = _chat_overview_answer(scoped_files, prepared.language)
+        conversation.remember(
+            session,
+            intent="chat_overview",
+            category=None,
+            entry_id=None,
+            language=prepared.language,
+            question=question,
+            answer_preview=overview,
+        )
+        return {
+            "question": question,
+            "resolved_question": resolved["resolved_question"],
+            "answer": overview,
+            "sources": overview_sources,
+            "abstained": not bool(overview_sources),
+            "confidence": 0.88 if overview_sources else 0.0,
+            "language": prepared.language,
+            "intent": "chat_overview",
+            "session_id": session.session_id,
+            "chat_id": chat_id or session.session_id,
+            "llm_used": False,
+            "stages": {**stages, "chat_overview": True, "photo_heavy_fallback": True},
+        }
+
     pool = selected_pool if (validation.ok and selected_pool) else []
-    if fileish and pool:
+    if fileish and pool and not content_q:
         pool = _diversify_by_file(pool, max(k, 8))
+    elif fileish and pool and content_q:
+        # Keep multiple chunks from the best document instead of one-per-file mix.
+        picked = _pick_content_hits(resolved["resolved_question"], pool)
+        # If content pick found nothing textual and the chat is photo-heavy, overview.
+        if (
+            (not picked or all((h.get("kind") or "").lower() in {"image", "video", "audio"} for h in picked))
+            and scoped_files is not None
+            and _chat_is_photo_heavy(scoped_files)
+        ):
+            overview, overview_sources = _chat_overview_answer(scoped_files, prepared.language)
+            conversation.remember(
+                session,
+                intent="chat_overview",
+                category=None,
+                entry_id=None,
+                language=prepared.language,
+                question=question,
+                answer_preview=overview,
+            )
+            return {
+                "question": question,
+                "resolved_question": resolved["resolved_question"],
+                "answer": overview,
+                "sources": overview_sources,
+                "abstained": not bool(overview_sources),
+                "confidence": 0.85 if overview_sources else 0.0,
+                "language": prepared.language,
+                "intent": "chat_overview",
+                "session_id": session.session_id,
+                "chat_id": chat_id or session.session_id,
+                "llm_used": False,
+                "stages": {**stages, "chat_overview": True, "content_to_overview": True},
+            }
+        pool = picked or pool
     sources = pool[:k] if pool else []
     sources = attach_explanations(resolved["resolved_question"], sources)
-    if fileish and sources:
+    if fileish and sources and not content_q:
         sources = expand_with_relations(sources, limit_extra=3)
         sources = attach_explanations(resolved["resolved_question"], sources)
         sources = _diversify_by_file(sources, max(k + 3, k))
@@ -709,23 +1500,48 @@ def retrieve_verified(
     if validation.ok and pool:
         best = pool[0]
         if fileish or best.get("source_type") == "document":
-            answer = _template_file_answer(resolved["resolved_question"], sources, prepared.language)
+            if content_q:
+                answer = _content_file_answer(
+                    resolved["resolved_question"], sources or pool, prepared.language
+                )
+                # Surface the document(s) used for the content answer first.
+                sources = _pick_content_hits(resolved["resolved_question"], sources or pool) or sources
+                sources = attach_explanations(resolved["resolved_question"], sources)
+            else:
+                answer = _template_file_answer(resolved["resolved_question"], sources, prepared.language)
+            remember_intent = (
+                "file_lookup"
+                if (best.get("intent") in conversation.KB_STICKY_BLOCKLIST or not best.get("intent"))
+                else best.get("intent")
+            )
+            if remember_intent in conversation.KB_STICKY_BLOCKLIST:
+                remember_intent = "file_lookup"
+            conversation.remember(
+                session,
+                intent=remember_intent,
+                category=None if fileish else best.get("category"),
+                entry_id=None if fileish else best.get("entry_id"),
+                language=prepared.language,
+                question=question,
+                answer_preview=answer,
+            )
         else:
             answer = confidence.pick_answer_text(best, prepared.language)
-        conversation.remember(
-            session,
-            intent=best.get("intent") or resolved.get("intent"),
-            category=best.get("category"),
-            entry_id=best.get("entry_id"),
-            language=prepared.language,
-            question=question,
-            answer_preview=answer,
-        )
+            conversation.remember(
+                session,
+                intent=best.get("intent") or resolved.get("intent"),
+                category=best.get("category"),
+                entry_id=best.get("entry_id"),
+                language=prepared.language,
+                question=question,
+                answer_preview=answer,
+            )
     else:
         answer = (
-            "I cannot tell from the verified knowledge base or indexed files."
+            "I couldn’t find a clear answer in the files attached to this chat. "
+            "Try rephrasing the question, or add the relevant files here."
             if prepared.language != "am"
-            else "ከተረጋገጠው እውቀት ወይም ከተመዘገቡ ፋይሎች መመለስ አልቻልኩም።"
+            else "ከዚህ ውይይት ፋይሎች ግልጽ መልስ አላገኘሁም። ጥያቄውን በሌላ መልኩ ይሞክሩ ወይም ተገቢ ፋይሎችን ያክሉ።"
         )
         if validation.emergency:
             answer = (
@@ -735,7 +1551,7 @@ def retrieve_verified(
             )
         conversation.remember(
             session,
-            intent=resolved.get("intent"),
+            intent="file_lookup" if fileish else resolved.get("intent"),
             category=None,
             entry_id=None,
             language=prepared.language,
@@ -747,6 +1563,7 @@ def retrieve_verified(
         "question": question,
         "resolved_question": resolved["resolved_question"],
         "session_id": session.session_id,
+        "chat_id": chat_id or session.session_id,
         "language": prepared.language,
         "intent": resolved.get("intent"),
         "trip_hints": trip_hints,

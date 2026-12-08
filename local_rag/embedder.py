@@ -1,4 +1,4 @@
-"""Embeddings from the MiniLM snapshot already in the Hugging Face cache.
+"""Embeddings from bundled MiniLM (models/) or the Hugging Face cache.
 
 sentence-transformers is not installed. The model weights are, and so are
 torch and transformers, so we mean-pool the last hidden state ourselves.
@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import threading
+from pathlib import Path
 
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 os.environ.setdefault("TRANSFORMERS_VERBOSITY", "error")
@@ -23,11 +24,20 @@ from transformers.utils import logging as transformers_logging
 transformers_logging.set_verbosity_error()
 transformers_logging.disable_progress_bar()
 
-from local_rag.settings import MODEL_ID
+from local_rag.settings import MODEL_ID, resolve_embed_model
 
 _lock = threading.Lock()
 _tokenizer = None
 _model = None
+
+
+def _model_source() -> str:
+    """Filesystem path or HF id; prefer a fresh resolve so vendor/ mid-run works."""
+    source = resolve_embed_model()
+    path = Path(source)
+    if path.is_dir() and (path / "config.json").is_file():
+        return str(path)
+    return source
 
 
 def _load():
@@ -36,8 +46,10 @@ def _load():
         return _tokenizer, _model
     with _lock:
         if _model is None:
-            tokenizer = AutoTokenizer.from_pretrained(MODEL_ID, local_files_only=True)
-            model = AutoModel.from_pretrained(MODEL_ID, local_files_only=True)
+            source = _model_source()
+            # Bundled folder → offline; HF id → still local_files_only (cache).
+            tokenizer = AutoTokenizer.from_pretrained(source, local_files_only=True)
+            model = AutoModel.from_pretrained(source, local_files_only=True)
             model.to("cpu")
             model.eval()
             _tokenizer = tokenizer

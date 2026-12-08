@@ -11,5 +11,13 @@ corpus/
 !.env.example
 dist/
 build/
-*.spec
 Shelf.app/
+# Vendored weights (created by scripts/vendor_minilm.sh); keep README/.gitkeep
+models/all-MiniLM-L6-v2/
+models/**/*.safetensors
+models/**/*.bin
+models/**/*.onnx
+models/**/*.pt
+models/**/*.h5
+# User Gemini key / prefs (also live under ~/.config/shelf/)
+.shelf-user/

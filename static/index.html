@@ -6,37 +6,204 @@
   <title>Shelf</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&family=Source+Serif+4:opsz,wght@8..60,500;8..60,600&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet" />
   <style>
-    :root {
-      --bg: #f4f5f2;
-      --surface: #ffffff;
-      --ink: #1f2a24;
-      --mute: #66756c;
-      --line: #e2e8e3;
-      --accent: #3d6b54;
-      --accent-soft: #e8f1ec;
-      --warn: #8a5a2b;
-      --danger: #8b3d3d;
-      --radius: 14px;
-      --shadow: 0 1px 2px rgba(31, 42, 36, 0.04), 0 8px 24px rgba(31, 42, 36, 0.05);
+    :root, [data-theme="light"] {
+      --bg: #f5f6f0;
+      --surface: #fcfcf8;
+      --ink: #2a3126;
+      --mute: #6f7868;
+      --line: #e2e6d8;
+      --accent: #5d7a52;
+      --accent-strong: #4e6844;
+      --accent-soft: #eef2e4;
+      --warn: #8a6428;
+      --danger: #b42318;
+      --radius: 16px;
+      --shadow: 0 1px 2px rgba(42, 49, 38, 0.05);
+      --side-bg: #eef1e6;
+      --side-ink: #2a3126;
+      --side-mute: #6f7868;
+      --side-line: transparent;
+      --side-hover: #e4e9d8;
+      --side-active: #dce3cf;
+      --input-bg: #fcfcf8;
+      --toast-bg: #2a3126;
+      --toast-ink: #f5f6f0;
+      --bubble-user: #eef2e4;
+      --bubble-border: transparent;
+      --composer-bg: #fcfcf8;
+      --composer-line: #d7ddcb;
+    }
+
+    [data-theme="dark"] {
+      --bg: #1c211a;
+      --surface: #252b22;
+      --ink: #e9ece3;
+      --mute: #9aa392;
+      --line: #343b31;
+      --accent: #8fad7c;
+      --accent-strong: #a0bc8d;
+      --accent-soft: #2c3528;
+      --warn: #d4a05a;
+      --danger: #f97066;
+      --shadow: none;
+      --side-bg: #151913;
+      --side-ink: #e9ece3;
+      --side-mute: #929b89;
+      --side-line: transparent;
+      --side-hover: #222820;
+      --side-active: #2c3528;
+      --input-bg: #2a3128;
+      --toast-bg: #e9ece3;
+      --toast-ink: #151913;
+      --bubble-user: #2c3528;
+      --bubble-border: transparent;
+      --composer-bg: #2a3128;
+      --composer-line: #3a4336;
     }
 
     * { box-sizing: border-box; }
-    html, body { margin: 0; min-height: 100%; }
+    html, body { margin: 0; height: 100%; }
     body {
       color: var(--ink);
       background: var(--bg);
-      font: 16px/1.5 Manrope, "Segoe UI", sans-serif;
+      font: 15.5px/1.55 "Instrument Sans", "Segoe UI", sans-serif;
+      letter-spacing: -0.011em;
+      -webkit-font-smoothing: antialiased;
+      transition: background 0.2s ease, color 0.2s ease;
     }
     button, input, select, textarea { font: inherit; color: inherit; }
     button { cursor: pointer; }
-    a { color: var(--accent); }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    .shell {
+      display: grid;
+      grid-template-columns: 260px minmax(0, 1fr);
+      height: 100vh;
+      height: 100dvh;
+      overflow: hidden;
+    }
+    .sidebar {
+      background: var(--side-bg);
+      color: var(--side-ink);
+      display: flex;
+      flex-direction: column;
+      padding: 14px 10px 16px;
+      gap: 10px;
+      min-height: 0;
+      overflow: hidden;
+      border-right: 1px solid color-mix(in srgb, var(--side-ink) 6%, transparent);
+    }
+    .sidebar .side-brand {
+      font-family: "Instrument Serif", Georgia, serif;
+      font-size: 1.55rem;
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      padding: 10px 12px 6px;
+      color: var(--side-ink);
+    }
+    .sidebar .new-chat {
+      width: 100%;
+      border: 1px solid color-mix(in srgb, var(--side-ink) 12%, transparent);
+      background: transparent;
+      color: var(--side-ink);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-weight: 500;
+      text-align: left;
+      transition: background 0.15s ease;
+    }
+    .sidebar .new-chat:hover { background: var(--side-hover); }
+    .chat-list {
+      flex: 1;
+      overflow: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      padding: 4px 2px;
+      min-height: 0;
+    }
+    .chat-list::-webkit-scrollbar { width: 6px; }
+    .chat-list::-webkit-scrollbar-thumb {
+      background: color-mix(in srgb, var(--side-mute) 35%, transparent);
+      border-radius: 999px;
+    }
+    .chat-item {
+      display: grid;
+      grid-template-columns: 1fr auto auto;
+      gap: 2px;
+      align-items: center;
+      border: 0;
+      background: transparent;
+      color: var(--side-ink);
+      border-radius: 10px;
+      padding: 9px 8px;
+      text-align: left;
+      width: 100%;
+    }
+    .chat-item:hover { background: var(--side-hover); }
+    .chat-item.active { background: var(--side-active); }
+    .chat-item .title {
+      font-weight: 500;
+      font-size: 0.9rem;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .chat-item .meta {
+      font-size: 0.72rem;
+      color: var(--side-mute);
+      margin-top: 1px;
+      font-weight: 400;
+    }
+    .chat-item .edit,
+    .chat-item .del {
+      border: 0;
+      background: transparent;
+      color: var(--side-mute);
+      padding: 4px 6px;
+      border-radius: 6px;
+      font-size: 0.85rem;
+      opacity: 0;
+      cursor: pointer;
+    }
+    .chat-item:hover .edit,
+    .chat-item:hover .del,
+    .chat-item.active .edit,
+    .chat-item.active .del { opacity: 1; }
+    .chat-item .edit:hover { color: var(--side-ink); background: var(--side-hover); }
+    .chat-item .del:hover { color: #fff; background: var(--danger); }
+    .chat-item .rename-input {
+      width: 100%;
+      border: 1px solid var(--accent);
+      border-radius: 8px;
+      padding: 5px 8px;
+      font: inherit;
+      background: var(--surface);
+      color: inherit;
+    }
 
     .app {
-      width: min(980px, calc(100% - 32px));
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      min-height: 0;
+      height: 100vh;
+      overflow: hidden;
+      background:
+        radial-gradient(1200px 500px at 70% -10%, color-mix(in srgb, var(--accent) 7%, transparent), transparent 60%),
+        var(--bg);
+    }
+    .app-inner {
+      width: min(760px, calc(100% - 48px));
       margin: 0 auto;
-      padding: 28px 0 64px;
+      display: flex;
+      flex-direction: column;
+      flex: 1;
+      min-height: 0;
+      padding: 0 0 18px;
     }
 
     .top {
@@ -44,127 +211,504 @@
       align-items: center;
       justify-content: space-between;
       gap: 16px;
-      margin-bottom: 28px;
+      padding: 14px 0 10px;
+      flex-shrink: 0;
+    }
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .theme-toggle {
+      border: 0;
+      background: transparent;
+      color: var(--mute);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-weight: 500;
+      font-size: 0.85rem;
+      white-space: nowrap;
+    }
+    .theme-toggle:hover {
+      color: var(--ink);
+      background: color-mix(in srgb, var(--ink) 5%, transparent);
     }
     .brand {
       display: flex;
-      align-items: baseline;
-      gap: 10px;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
     }
     .brand h1 {
       margin: 0;
-      font-family: "Source Serif 4", Georgia, serif;
-      font-size: 1.75rem;
+      font-family: "Instrument Sans", sans-serif;
+      font-size: 1rem;
       font-weight: 600;
       letter-spacing: -0.02em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
     .brand span {
       color: var(--mute);
-      font-size: 0.92rem;
+      font-size: 0.78rem;
+      font-weight: 400;
     }
     .nav {
       display: flex;
-      gap: 6px;
-      background: var(--surface);
-      border: 1px solid var(--line);
-      border-radius: 999px;
-      padding: 4px;
+      gap: 2px;
+      background: transparent;
+      border: 0;
+      padding: 0;
     }
     .nav button {
       border: 0;
       background: transparent;
-      border-radius: 999px;
-      padding: 8px 14px;
-      font-weight: 600;
+      border-radius: 8px;
+      padding: 7px 11px;
+      font-weight: 500;
+      font-size: 0.88rem;
       color: var(--mute);
     }
+    .nav button:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 5%, transparent); }
     .nav button.active {
-      background: var(--accent-soft);
-      color: var(--accent);
+      background: color-mix(in srgb, var(--ink) 7%, transparent);
+      color: var(--ink);
     }
 
     .card {
-      background: var(--surface);
-      border: 1px solid var(--line);
-      border-radius: calc(var(--radius) + 2px);
-      box-shadow: var(--shadow);
-      padding: 22px;
+      background: transparent;
+      border: 0;
+      border-radius: 0;
+      box-shadow: none;
+      padding: 0;
     }
     .card + .card { margin-top: 16px; }
 
-    .hero-copy {
-      margin: 0 0 18px;
+    .view {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+    }
+    .view > .card {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+    }
+    .view > .card.chat-panel {
+      overflow: hidden;
+    }
+
+    .chat-head {
+      display: none;
+    }
+    .chat-head .rename-input {
+      flex: 1;
+      min-width: 140px;
+      max-width: 420px;
+      border: 1px solid var(--accent);
+      border-radius: 8px;
+      padding: 6px 10px;
+      font: inherit;
+      font-weight: 600;
+      background: var(--surface);
+      color: inherit;
+    }
+    .pen-btn {
+      border: 0;
+      background: transparent;
       color: var(--mute);
-      max-width: 36rem;
+      width: 30px;
+      height: 30px;
+      border-radius: 8px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.95rem;
+      line-height: 1;
+      padding: 0;
+      flex-shrink: 0;
+    }
+    .pen-btn:hover { background: var(--accent-soft); color: var(--accent); }
+
+    .chat-panel {
+      display: flex;
+      flex-direction: column;
+      flex: 1;
+      min-height: 0;
+    }
+    .chat-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+      display: flex;
+      flex-direction: column;
+      padding-bottom: 8px;
+    }
+    .file-chips {
+      display: flex;
+      flex-wrap: nowrap;
+      align-items: center;
+      gap: 6px;
+      margin: 0 0 10px;
+      flex-shrink: 0;
+      overflow: visible;
+      position: relative;
+    }
+    .file-chips .chip {
+      font-size: 0.75rem;
+      font-weight: 500;
+      background: color-mix(in srgb, var(--ink) 5%, transparent);
+      color: var(--mute);
+      border: 0;
+      border-radius: 8px;
+      padding: 4px 9px;
+      max-width: 160px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      flex-shrink: 0;
+      cursor: pointer;
+    }
+    .file-chips .chip:hover {
+      background: var(--accent-soft);
+      color: var(--accent-strong);
+    }
+    .file-chips .chip-more,
+    .sources-strip .chip-more {
+      border: 0;
+      background: var(--accent-soft);
+      color: var(--accent-strong);
+      border-radius: 8px;
+      padding: 4px 10px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      cursor: pointer;
+      flex-shrink: 0;
+      white-space: nowrap;
+    }
+    .file-chips .chip-more:hover,
+    .sources-strip .chip-more:hover {
+      background: color-mix(in srgb, var(--accent) 18%, var(--accent-soft));
+    }
+    .chips-menu {
+      position: absolute;
+      top: calc(100% + 6px);
+      left: 0;
+      right: 0;
+      z-index: 12;
+      max-height: 220px;
+      overflow: auto;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      box-shadow: var(--shadow);
+      padding: 6px;
+      display: none;
+    }
+    .chips-menu.open { display: block; }
+    .chips-menu button,
+    .chips-menu .menu-row {
+      display: block;
+      width: 100%;
+      text-align: left;
+      border: 0;
+      background: transparent;
+      color: var(--ink);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 0.85rem;
+      cursor: default;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .chips-menu button:hover { background: var(--accent-soft); cursor: pointer; }
+
+    .sources-strip {
+      display: flex;
+      flex-wrap: nowrap;
+      align-items: center;
+      gap: 8px;
+      margin-top: 12px;
+      padding: 8px 0 2px;
+      border-top: 1px solid var(--line);
+      position: relative;
+      min-width: 0;
+    }
+    .sources-strip .label {
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: var(--mute);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      flex-shrink: 0;
+    }
+    .sources-strip .names {
+      display: flex;
+      flex-wrap: nowrap;
+      gap: 6px;
+      min-width: 0;
+      overflow: hidden;
+      flex: 1;
+    }
+    .sources-strip .chip {
+      font-size: 0.78rem;
+      font-weight: 500;
+      background: color-mix(in srgb, var(--ink) 5%, transparent);
+      color: var(--ink);
+      border-radius: 8px;
+      padding: 4px 9px;
+      max-width: 180px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      flex-shrink: 0;
+      border: 0;
+      cursor: pointer;
+    }
+    .sources-strip .chip:hover { background: var(--accent-soft); color: var(--accent-strong); }
+    .sources-detail {
+      display: none;
+      margin-top: 10px;
+      gap: 10px;
+    }
+    .sources-detail.open {
+      display: grid;
+    }
+    .bubble .source-line {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      margin-top: 12px;
+      font-size: 0.8rem;
+      color: var(--mute);
+    }
+    .bubble .source-line .chip,
+    .bubble .source-line .chip-open {
+      font-size: 0.75rem;
+      font-weight: 500;
+      background: color-mix(in srgb, var(--ink) 5%, transparent);
+      color: var(--ink);
+      border: 0;
+      border-radius: 8px;
+      padding: 5px 10px;
+      max-width: 220px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      flex-shrink: 0;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .bubble .source-line .chip-open:hover {
+      background: var(--accent-soft);
+      color: var(--accent-strong);
+    }
+    .bubble .source-line .chip-open::after {
+      content: "↗";
+      font-size: 0.7rem;
+      opacity: 0.7;
+    }
+    .bubble .source-line .chip-more {
+      border: 0;
+      background: var(--accent-soft);
+      color: var(--accent-strong);
+      border-radius: 8px;
+      padding: 5px 10px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .hero-copy {
+      margin: 0 0 12px;
+      color: var(--mute);
+      max-width: 34rem;
+      font-size: 0.95rem;
+      flex-shrink: 0;
     }
     .hero-copy strong { color: var(--ink); font-weight: 600; }
 
+    .messages {
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+      flex: 1;
+      min-height: 120px;
+      overflow: visible;
+      padding: 8px 2px 16px;
+    }
+    .chat-scroll::-webkit-scrollbar { width: 8px; }
+    .chat-scroll::-webkit-scrollbar-thumb {
+      background: color-mix(in srgb, var(--mute) 30%, transparent);
+      border-radius: 999px;
+    }
+    .bubble {
+      max-width: min(680px, 100%);
+      padding: 0;
+      border-radius: 0;
+      border: 0;
+      background: transparent;
+      white-space: pre-wrap;
+      line-height: 1.6;
+      font-size: 0.98rem;
+    }
+    .bubble.user {
+      align-self: flex-end;
+      background: var(--bubble-user);
+      border-radius: 22px;
+      padding: 12px 18px;
+      max-width: min(560px, 88%);
+    }
+    .bubble.assistant {
+      align-self: stretch;
+      color: var(--ink);
+    }
+    .bubble.assistant.muted,
+    .bubble.muted {
+      color: var(--mute);
+      text-align: center;
+      margin: auto 0;
+      font-size: 0.95rem;
+    }
+    .bubble .sources { margin-top: 12px; }
+
     .search-wrap {
       display: grid;
-      gap: 12px;
+      gap: 10px;
+      flex-shrink: 0;
+      padding: 12px 0 4px;
+      margin-top: 0;
+      background: linear-gradient(to top, var(--bg) 70%, color-mix(in srgb, var(--bg) 70%, transparent));
+      position: relative;
+      bottom: auto;
+      z-index: 5;
+    }
+    .modal .field {
+      display: grid;
+      gap: 6px;
+      margin: 0 0 12px;
+      font-size: 0.88rem;
+      color: var(--mute);
+    }
+    .modal .field input,
+    .modal .field select {
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 10px 12px;
+      background: var(--input-bg);
+      color: var(--ink);
+    }
+    .modal .hint {
+      margin: -4px 0 14px;
+      color: var(--mute);
+      font-size: 0.82rem;
     }
     .search-row {
       display: flex;
-      gap: 10px;
-      align-items: stretch;
+      gap: 8px;
+      align-items: center;
+      background: var(--composer-bg);
+      border: 1px solid var(--composer-line);
+      border-radius: 28px;
+      padding: 8px 8px 8px 18px;
+      box-shadow: var(--shadow);
+      transition: border-color 0.15s ease;
+    }
+    .search-row:focus-within {
+      border-color: color-mix(in srgb, var(--accent) 55%, var(--composer-line));
     }
     .search-row input {
       flex: 1;
-      border: 1px solid var(--line);
-      border-radius: 12px;
-      padding: 14px 16px;
-      background: #fff;
-      font-size: 1.05rem;
+      border: 0;
+      border-radius: 0;
+      padding: 10px 4px;
+      background: transparent;
+      font-size: 1rem;
+      outline: none;
+      min-width: 0;
     }
-    .search-row input:focus,
+    .search-row input:focus { outline: none; border: 0; }
     .filters select:focus,
     .field input:focus,
     .field select:focus,
     .field textarea:focus {
-      outline: 2px solid rgba(61, 107, 84, 0.25);
+      outline: 2px solid color-mix(in srgb, var(--accent) 28%, transparent);
       border-color: var(--accent);
     }
+
     .btn {
       border: 1px solid var(--line);
-      background: #fff;
-      border-radius: 12px;
-      padding: 12px 16px;
-      font-weight: 600;
+      background: var(--surface);
+      border-radius: 10px;
+      padding: 10px 14px;
+      font-weight: 500;
       white-space: nowrap;
+      transition: background 0.15s ease, border-color 0.15s ease;
     }
+    .btn:hover { background: color-mix(in srgb, var(--ink) 3%, var(--surface)); }
     .btn.primary {
-      border-color: var(--accent);
+      border-color: transparent;
       background: var(--accent);
       color: #fff;
     }
-    .btn.primary:disabled { opacity: 0.55; cursor: wait; }
-    .btn.danger { color: var(--danger); border-color: #e7d2d2; }
-    .btn.ghost { background: transparent; }
+    .btn.primary:hover { background: var(--accent-strong); }
+    .btn.primary:disabled { opacity: 0.5; cursor: wait; }
+    .btn.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 28%, var(--line)); }
+    .btn.ghost { background: transparent; border-color: transparent; color: var(--mute); }
+    .btn.ghost:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 5%, transparent); }
+
+    .search-row .btn.primary {
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0;
+      position: relative;
+      flex-shrink: 0;
+    }
+    .search-row .btn.primary::before {
+      content: "";
+      width: 14px;
+      height: 14px;
+      background: currentColor;
+      clip-path: polygon(15% 0%, 100% 50%, 15% 100%, 15% 68%, 55% 50%, 15% 32%);
+    }
 
     .filters {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
       gap: 10px;
+      padding: 4px 2px 2px;
     }
     .filters[hidden], .view[hidden], .progress[hidden], .onboard-extra[hidden], .access-box[hidden] {
       display: none !important;
     }
-    .access-box:not([hidden]) {
-      display: block;
-    }
+    .access-box:not([hidden]) { display: block; }
     .filters label, .field {
       display: grid;
       gap: 6px;
-      font-size: 0.82rem;
-      font-weight: 600;
+      font-size: 0.78rem;
+      font-weight: 500;
       color: var(--mute);
     }
     .filters select, .field select, .field input, .field textarea {
       border: 1px solid var(--line);
       border-radius: 10px;
       padding: 10px 12px;
-      background: #fff;
-      font-weight: 500;
+      background: var(--input-bg);
+      font-weight: 400;
       color: var(--ink);
     }
     .filter-toggle {
@@ -173,25 +717,30 @@
       gap: 6px;
       border: 0;
       background: transparent;
-      color: var(--accent);
-      font-weight: 600;
-      padding: 0;
+      color: var(--mute);
+      font-weight: 500;
+      font-size: 0.85rem;
+      padding: 0 4px;
+      justify-self: start;
     }
+    .filter-toggle:hover { color: var(--accent); }
 
     .answer {
-      margin-top: 18px;
-      padding: 18px;
-      border-radius: var(--radius);
-      background: var(--accent-soft);
-      border: 1px solid #d7e6dd;
+      margin-top: 14px;
+      padding: 0;
+      border-radius: 0;
+      background: transparent;
+      border: 0;
       white-space: pre-wrap;
       overflow-wrap: anywhere;
+      font-size: 0.98rem;
+      line-height: 1.6;
     }
-    .answer.muted { background: #f7f8f6; border-color: var(--line); color: var(--mute); }
+    .answer.muted { color: var(--mute); }
     .access-box {
       margin-top: 14px;
       padding-top: 14px;
-      border-top: 1px solid #d7e6dd;
+      border-top: 1px solid var(--line);
     }
     .access-box p {
       margin: 0 0 12px;
@@ -200,12 +749,12 @@
       white-space: normal;
     }
 
-    .sources { display: grid; gap: 12px; margin-top: 16px; }
+    .sources { margin-top: 4px; }
     .source {
       border: 1px solid var(--line);
-      border-radius: var(--radius);
-      padding: 16px;
-      background: #fff;
+      border-radius: 12px;
+      padding: 14px;
+      background: color-mix(in srgb, var(--surface) 80%, transparent);
     }
     .source-head {
       display: flex;
@@ -215,34 +764,34 @@
     }
     .source h3 {
       margin: 0;
-      font-family: "Source Serif 4", Georgia, serif;
-      font-size: 1.12rem;
+      font-family: "Instrument Sans", sans-serif;
+      font-size: 0.98rem;
       font-weight: 600;
       word-break: break-word;
     }
     .badge {
       display: inline-flex;
       align-items: center;
-      padding: 4px 8px;
-      border-radius: 999px;
+      padding: 3px 8px;
+      border-radius: 6px;
       background: var(--accent-soft);
-      color: var(--accent);
-      font-size: 0.75rem;
-      font-weight: 700;
+      color: var(--accent-strong);
+      font-size: 0.72rem;
+      font-weight: 600;
       white-space: nowrap;
     }
     .meta {
       margin: 8px 0 0;
       color: var(--mute);
-      font-size: 0.9rem;
+      font-size: 0.86rem;
     }
     .cite {
       margin: 10px 0 0;
       padding: 10px 12px;
       border-radius: 10px;
-      background: #f7f8f6;
+      background: color-mix(in srgb, var(--ink) 4%, transparent);
       color: var(--ink);
-      font-size: 0.9rem;
+      font-size: 0.88rem;
     }
     .preview {
       display: block;
@@ -259,18 +808,22 @@
       gap: 8px;
       margin-top: 14px;
     }
-    .actions .btn { padding: 8px 12px; font-size: 0.9rem; }
+    .actions .btn { padding: 8px 12px; font-size: 0.88rem; }
 
     .progress {
-      margin-bottom: 16px;
-      border-left: 3px solid var(--accent);
+      margin: 8px 0 12px;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 16px;
+      background: var(--surface);
+      flex-shrink: 0;
     }
     .progress h2 {
       margin: 0 0 6px;
-      font-size: 1rem;
-      font-weight: 700;
+      font-size: 0.95rem;
+      font-weight: 600;
     }
-    .progress p { margin: 0 0 12px; color: var(--mute); font-size: 0.92rem; }
+    .progress p { margin: 0 0 12px; color: var(--mute); font-size: 0.88rem; }
     .meters {
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -278,16 +831,16 @@
       margin-bottom: 12px;
     }
     .meter {
-      background: var(--accent-soft);
+      background: color-mix(in srgb, var(--ink) 4%, transparent);
       border-radius: 10px;
       padding: 10px;
       text-align: center;
     }
-    .meter b { display: block; font-size: 1.2rem; }
-    .meter span { color: var(--mute); font-size: 0.78rem; font-weight: 600; }
+    .meter b { display: block; font-size: 1.1rem; font-weight: 600; }
+    .meter span { color: var(--mute); font-size: 0.72rem; font-weight: 500; }
     .bar {
-      height: 8px;
-      background: #e7eee9;
+      height: 6px;
+      background: var(--line);
       border-radius: 999px;
       overflow: hidden;
       margin-bottom: 12px;
@@ -303,66 +856,76 @@
     .lib-tabs {
       display: flex;
       flex-wrap: wrap;
-      gap: 8px;
+      gap: 6px;
       margin-bottom: 16px;
     }
     .lib-tabs button {
-      border: 1px solid var(--line);
-      background: #fff;
-      border-radius: 999px;
-      padding: 8px 12px;
-      font-weight: 600;
+      border: 0;
+      background: color-mix(in srgb, var(--ink) 5%, transparent);
+      border-radius: 8px;
+      padding: 7px 11px;
+      font-weight: 500;
       color: var(--mute);
+      font-size: 0.85rem;
     }
     .lib-tabs button.active {
-      border-color: var(--accent);
-      color: var(--accent);
       background: var(--accent-soft);
+      color: var(--accent-strong);
     }
     .group { margin-bottom: 18px; }
     .group h3 {
       margin: 0 0 8px;
-      font-size: 0.95rem;
+      font-size: 0.82rem;
       color: var(--mute);
-      font-weight: 700;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
     }
     .group-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-      gap: 10px;
+      grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+      gap: 8px;
     }
     .file-chip {
       border: 1px solid var(--line);
       border-radius: 12px;
       padding: 12px;
-      background: #fff;
+      background: var(--surface);
       text-align: left;
       width: 100%;
     }
+    .file-chip:hover { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
     .file-chip strong {
       display: block;
-      font-size: 0.95rem;
+      font-size: 0.9rem;
+      font-weight: 600;
       margin-bottom: 4px;
       word-break: break-word;
     }
-    .file-chip span { color: var(--mute); font-size: 0.82rem; }
+    .file-chip span { color: var(--mute); font-size: 0.8rem; }
 
-    .pickers { display: grid; gap: 12px; max-width: 520px; }
-    .crumbs { margin-top: 4px; color: var(--mute); font-size: 0.85rem; font-weight: 500; }
+    .pickers { display: grid; gap: 12px; max-width: 480px; }
+    .crumbs { margin-top: 4px; color: var(--mute); font-size: 0.82rem; font-weight: 400; }
     .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 14px; }
-    .hint { color: var(--mute); font-size: 0.9rem; margin: 0; }
+    .hint { color: var(--mute); font-size: 0.86rem; margin: 0; }
+
+    #view-library .card,
+    #view-add .card {
+      overflow: auto;
+      padding: 8px 2px 24px;
+    }
 
     .toast {
       position: fixed;
       left: 50%;
       bottom: 24px;
       transform: translateX(-50%);
-      background: var(--ink);
-      color: #fff;
+      background: var(--toast-bg);
+      color: var(--toast-ink);
       padding: 10px 16px;
-      border-radius: 999px;
-      font-size: 0.9rem;
-      font-weight: 600;
+      border-radius: 10px;
+      font-size: 0.88rem;
+      font-weight: 500;
       opacity: 0;
       pointer-events: none;
       transition: opacity 0.2s ease;
@@ -370,27 +933,145 @@
     }
     .toast.show { opacity: 1; }
 
-    @media (max-width: 720px) {
-      .app { width: calc(100% - 20px); padding-top: 18px; }
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(20, 20, 18, 0.48);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      z-index: 40;
+      backdrop-filter: blur(4px);
+    }
+    .modal-backdrop[hidden] { display: none !important; }
+    .modal {
+      width: min(500px, 100%);
+      max-height: min(86vh, 720px);
+      overflow: auto;
+      background: var(--surface);
+      color: var(--ink);
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      box-shadow: var(--shadow);
+      padding: 24px;
+    }
+    .modal h2 {
+      margin: 0 0 8px;
+      font-family: "Instrument Serif", Georgia, serif;
+      font-size: 1.45rem;
+      font-weight: 400;
+      letter-spacing: -0.02em;
+    }
+    .modal .lead {
+      margin: 0 0 14px;
+      color: var(--mute);
+      font-size: 0.92rem;
+    }
+    .terms-box {
+      border: 1px solid var(--line);
+      background: color-mix(in srgb, var(--ink) 3%, transparent);
+      border-radius: 12px;
+      padding: 14px 16px;
+      font-size: 0.9rem;
+      line-height: 1.5;
+      margin-bottom: 16px;
+    }
+    .terms-box h3 {
+      margin: 12px 0 6px;
+      font-size: 0.88rem;
+      font-weight: 600;
+    }
+    .terms-box h3:first-child { margin-top: 0; }
+    .terms-box ul {
+      margin: 0;
+      padding-left: 1.15rem;
+    }
+    .terms-box li { margin: 4px 0; }
+    .modal .actions { margin-top: 4px; }
+
+    .brand-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+    .brand-row .rename-input {
+      min-width: 120px;
+      max-width: 280px;
+      border: 1px solid var(--accent);
+      border-radius: 8px;
+      padding: 4px 8px;
+      font: inherit;
+      font-weight: 600;
+      background: var(--surface);
+      color: inherit;
+    }
+
+    @media (max-width: 900px) {
+      .shell {
+        grid-template-columns: 1fr;
+        height: auto;
+        min-height: 100vh;
+        overflow: visible;
+      }
+      .sidebar {
+        flex-direction: row;
+        flex-wrap: wrap;
+        align-items: center;
+        max-height: none;
+      }
+      .chat-list {
+        flex-direction: row;
+        overflow-x: auto;
+        width: 100%;
+        max-height: 88px;
+      }
+      .chat-item { min-width: 160px; }
+      .app, .app-inner { height: auto; overflow: visible; }
+      .app-inner { width: calc(100% - 24px); }
       .top { flex-direction: column; align-items: stretch; }
-      .nav { justify-content: space-between; }
-      .search-row { flex-direction: column; }
+      .nav { justify-content: flex-start; }
+      .search-row { border-radius: 22px; }
       .meters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .app { min-height: 100vh; height: auto; }
+      .app-inner { min-height: calc(100vh - 120px); }
+      .view#view-search, .view#view-search > .card.chat-panel {
+        display: flex;
+        flex-direction: column;
+        min-height: 70vh;
+      }
+      .chat-scroll { max-height: none; }
     }
   </style>
 </head>
 <body>
+  <div class="shell">
+  <aside class="sidebar" aria-label="Chats">
+    <div class="side-brand">Shelf</div>
+    <button type="button" class="new-chat" id="new-chat-btn">+ New chat</button>
+    <div class="chat-list" id="chat-list"></div>
+  </aside>
   <div class="app">
+    <div class="app-inner">
     <header class="top">
       <div class="brand">
-        <h1>Shelf</h1>
+        <div class="brand-row" id="chat-head">
+          <h1 id="chat-title">My files</h1>
+          <h2 id="chat-topic" hidden>This chat</h2>
+          <button class="pen-btn" type="button" id="rename-chat-btn" title="Rename chat" aria-label="Rename chat">✎</button>
+        </div>
         <span id="ready-label">Your files, easy to find</span>
       </div>
-      <nav class="nav" aria-label="Main">
-        <button type="button" data-view="search" class="active">Search</button>
-        <button type="button" data-view="library">Library</button>
-        <button type="button" data-view="add">Add</button>
-      </nav>
+      <div class="top-actions">
+        <nav class="nav" aria-label="Main">
+          <button type="button" data-view="search" class="active">Chat</button>
+          <button type="button" data-view="library">Library</button>
+          <button type="button" data-view="add">Add</button>
+        </nav>
+        <button type="button" class="theme-toggle" id="settings-btn" aria-label="Settings">Settings</button>
+        <button type="button" class="theme-toggle" id="theme-toggle" aria-label="Switch color theme">Dark</button>
+      </div>
     </header>
 
     <section class="card progress" id="progress" hidden>
@@ -401,7 +1082,9 @@
         <div class="meter"><b id="m-discovered">0</b><span>Found</span></div>
         <div class="meter"><b id="m-processed">0</b><span>Done</span></div>
         <div class="meter"><b id="m-pending">0</b><span>Waiting</span></div>
-        <div class="meter"><b id="m-failed">0</b><span>Skipped</span></div>
+        <div class="meter"><b id="m-unchanged">0</b><span>Unchanged</span></div>
+        <div class="meter"><b id="m-skipped">0</b><span>Skipped</span></div>
+        <div class="meter"><b id="m-failed">0</b><span>Failed</span></div>
       </div>
       <div class="row">
         <button class="btn" type="button" id="pause-btn">Pause</button>
@@ -411,14 +1094,22 @@
     </section>
 
     <section class="view" id="view-search">
-      <div class="card">
-        <p class="hero-copy" id="search-blurb">
-          Ask in everyday words — a name, a trip, an invoice, a year…
-        </p>
+      <div class="card chat-panel">
+        <div class="chat-scroll" id="chat-scroll">
+          <div class="file-chips" id="file-chips"></div>
+          <p class="hero-copy" id="search-blurb" hidden>
+            Ask about files in this chat — a name, a trip, an invoice, a year…
+          </p>
+          <div class="messages" id="messages">
+            <div class="bubble assistant muted" id="messages-empty">Ask anything about the files in this chat.</div>
+          </div>
+          <div id="answer" class="answer muted" hidden></div>
+          <div class="sources" id="sources"></div>
+        </div>
         <div class="search-wrap">
           <form class="search-row" id="search-form">
-            <input id="question" type="search" placeholder="Find my sample invoice" autocomplete="off" />
-            <button class="btn primary" id="ask-btn" type="submit">Search</button>
+            <input id="question" type="search" placeholder="Message Shelf…" autocomplete="off" />
+            <button class="btn primary" id="ask-btn" type="submit" aria-label="Send">Ask</button>
           </form>
           <button class="filter-toggle" type="button" id="filter-toggle">Show filters</button>
           <div class="filters" id="filters" hidden>
@@ -460,14 +1151,12 @@
             </label>
           </div>
         </div>
-        <div id="answer" class="answer muted">Results will show up here.</div>
-        <div class="sources" id="sources"></div>
       </div>
     </section>
 
     <section class="view" id="view-library" hidden>
       <div class="card">
-        <p class="hero-copy">Your files stay where they are. Shelf only organizes a view of them.</p>
+        <p class="hero-copy">Files in this chat. Your originals stay where they are.</p>
         <div class="lib-tabs" id="lib-tabs">
           <button type="button" data-group="by_type" class="active">By type</button>
           <button type="button" data-group="by_topic">By topic</button>
@@ -498,8 +1187,8 @@
           </label>
         </div>
         <div class="row" id="add-actions" hidden>
-          <button class="btn primary" type="button" id="index-folder-btn">Add this folder</button>
-          <button class="btn" type="button" id="index-file-btn">Add this file only</button>
+          <button class="btn primary" type="button" id="index-folder-btn">Add folder to this chat</button>
+          <button class="btn" type="button" id="index-file-btn">Add file to this chat</button>
           <button class="btn ghost" type="button" id="exclusions-toggle">Skip some folders…</button>
         </div>
         <div class="onboard-extra" id="exclusions" hidden style="margin-top:16px">
@@ -512,21 +1201,100 @@
           </div>
         </div>
         <div class="row" style="margin-top:20px">
-          <button class="btn" type="button" id="revoke-access-btn">Turn off rename access</button>
-          <p class="hint" id="access-status">Rename access is off.</p>
+          <button class="btn primary" type="button" id="enable-advanced-btn">Turn on Advanced access…</button>
+          <button class="btn" type="button" id="revoke-access-btn" hidden>Turn off Advanced access</button>
+          <p class="hint" id="access-status">Advanced access is off.</p>
         </div>
         <div class="row" style="margin-top:12px">
           <button class="btn danger" type="button" id="clear-btn">Clear Shelf list</button>
           <p class="hint">Removes Shelf’s search list only. Your real files stay put.</p>
         </div>
-        <p class="hint" id="add-log" style="margin-top:14px">Ready when you are.</p>
+        <p class="hint" id="add-log" style="margin-top:14px">Ready when you are. Files you add go into the chat selected on the left.</p>
       </div>
     </section>
+    </div>
+  </div>
   </div>
 
   <div class="toast" id="toast" role="status"></div>
 
+  <div class="modal-backdrop" id="settings-modal" hidden role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <div class="modal">
+      <h2 id="settings-title">Settings</h2>
+      <p class="lead">Answers work offline by default. Add your own Gemini key to polish answers when you want — Shelf never ships someone else’s key.</p>
+      <label class="field">Answer mode
+        <select id="settings-mode">
+          <option value="auto">Auto (Gemini when a key is set)</option>
+          <option value="local">Local only</option>
+          <option value="gemini">Always try Gemini</option>
+        </select>
+      </label>
+      <label class="field">Gemini API key
+        <input id="settings-gemini-key" type="password" autocomplete="off" placeholder="Paste key from Google AI Studio" />
+      </label>
+      <p class="hint" id="settings-key-status">No key saved on this computer yet.</p>
+      <label class="field">Gemini model (optional)
+        <input id="settings-gemini-model" type="text" placeholder="gemini-3.8-flash" />
+      </label>
+      <div class="actions">
+        <button class="btn primary" type="button" id="settings-save">Save</button>
+        <button class="btn" type="button" id="settings-clear-key">Clear key</button>
+        <button class="btn" type="button" id="settings-cancel">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="advanced-access-modal" hidden role="dialog" aria-modal="true" aria-labelledby="advanced-access-title">
+    <div class="modal">
+      <h2 id="advanced-access-title">Advanced access</h2>
+      <p class="lead">Before continuing, please read what this permission allows Shelf to do on this computer.</p>
+      <div class="terms-box">
+        <h3>What Advanced access can do</h3>
+        <ul>
+          <li>Rename files and folders when you ask</li>
+          <li>Move or copy files and folders when you ask</li>
+          <li>Create new folders when you ask</li>
+          <li>Arrange and organize files into folders when you ask</li>
+        </ul>
+        <h3>What it will not do</h3>
+        <ul>
+          <li>Delete your files or folders</li>
+          <li>Change anything without a clear request from you</li>
+          <li>Upload your files to the internet for this permission</li>
+        </ul>
+        <h3>Your control</h3>
+        <ul>
+          <li>Actions stay on this computer</li>
+          <li>You can turn Advanced access off anytime in Add</li>
+          <li>Search and reading files still work without Advanced access</li>
+        </ul>
+      </div>
+      <div class="actions">
+        <button class="btn primary" type="button" id="advanced-access-continue">I understand — continue</button>
+        <button class="btn" type="button" id="advanced-access-cancel">Cancel</button>
+      </div>
+    </div>
+  </div>
+
   <script>
+    function preferredTheme() {
+      const saved = localStorage.getItem("shelf-theme");
+      if (saved === "light" || saved === "dark") return saved;
+      return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches
+        ? "dark"
+        : "light";
+    }
+
+    function applyTheme(theme) {
+      const next = theme === "dark" ? "dark" : "light";
+      document.documentElement.setAttribute("data-theme", next);
+      localStorage.setItem("shelf-theme", next);
+      const btn = document.querySelector("#theme-toggle");
+      if (btn) btn.textContent = next === "dark" ? "Light" : "Dark";
+    }
+
+    applyTheme(preferredTheme());
+
     const state = {
       view: "search",
       indexedCount: 0,
@@ -539,21 +1307,26 @@
       poll: null,
       paused: false,
       suppressFolderChange: false,
-      sessionId: localStorage.getItem("shelf-session-id") || "",
+      sessionId: localStorage.getItem("shelf-chat-id") || localStorage.getItem("shelf-session-id") || "",
+      chatId: localStorage.getItem("shelf-chat-id") || "",
+      chats: [],
+      chatFiles: [],
       renamePlan: [],
+      answerMode: localStorage.getItem("shelf-answer-mode") || "auto",
+      geminiKeySet: false,
+      geminiKeyHint: "",
+      geminiModel: "",
     };
 
     function ensureSession(id) {
       if (id) {
         state.sessionId = id;
+        state.chatId = id;
+        localStorage.setItem("shelf-chat-id", id);
         localStorage.setItem("shelf-session-id", id);
-      } else if (!state.sessionId) {
-        state.sessionId = (crypto.randomUUID && crypto.randomUUID()) || String(Date.now());
-        localStorage.setItem("shelf-session-id", state.sessionId);
       }
-      return state.sessionId;
+      return state.chatId || state.sessionId;
     }
-    ensureSession();
 
     const els = {
       ready: document.querySelector("#ready-label"),
@@ -564,6 +1337,8 @@
       mDiscovered: document.querySelector("#m-discovered"),
       mProcessed: document.querySelector("#m-processed"),
       mPending: document.querySelector("#m-pending"),
+      mUnchanged: document.querySelector("#m-unchanged"),
+      mSkipped: document.querySelector("#m-skipped"),
       mFailed: document.querySelector("#m-failed"),
       pauseBtn: document.querySelector("#pause-btn"),
       resumeBtn: document.querySelector("#resume-btn"),
@@ -586,6 +1361,13 @@
       excludeDirs: document.querySelector("#exclude-dirs"),
       toast: document.querySelector("#toast"),
       searchBlurb: document.querySelector("#search-blurb"),
+      chatList: document.querySelector("#chat-list"),
+      chatTitle: document.querySelector("#chat-title"),
+      chatTopic: document.querySelector("#chat-topic"),
+      fileChips: document.querySelector("#file-chips"),
+      messages: document.querySelector("#messages"),
+      newChatBtn: document.querySelector("#new-chat-btn"),
+      renameChatBtn: document.querySelector("#rename-chat-btn"),
     };
 
     function toast(msg) {
@@ -658,43 +1440,481 @@
     function updateAccessStatus(permissions) {
       const on = !!(permissions && permissions.file_modify);
       const status = document.querySelector("#access-status");
+      const enableBtn = document.querySelector("#enable-advanced-btn");
+      const revokeBtn = document.querySelector("#revoke-access-btn");
       if (status) status.textContent = on
-        ? "Rename access is on — Shelf may change names when you ask."
-        : "Rename access is off.";
+        ? "Advanced access is on — Shelf may rename, move, copy, create folders, and arrange files or folders when you ask."
+        : "Advanced access is off — Shelf can still search and read files you add.";
+      if (enableBtn) enableBtn.hidden = on;
+      if (revokeBtn) revokeBtn.hidden = !on;
     }
 
-    async function loadInfoAndFilters() {
-      const [infoRes, libRes] = await Promise.all([
-        fetch("/api/info"),
-        fetch("/api/library"),
-      ]);
-      const info = await infoRes.json();
-      const lib = await libRes.json();
-      state.indexedCount = info.indexed_files || 0;
-      state.library = lib;
-      updateAccessStatus(info.permissions || {});
-      els.ready.textContent = state.indexedCount
-        ? `${state.indexedCount} file${state.indexedCount === 1 ? "" : "s"} ready`
-        : "Add folders to get started";
-      els.searchBlurb.innerHTML = state.indexedCount
-        ? "Ask in everyday words — a name, a trip, an invoice, a year…"
-        : `<strong>Nothing to search yet.</strong> Open <em>Add</em> and choose a folder first.`;
+    let advancedAccessResumeAsk = false;
 
-      const opts = lib.filter_options || {};
+    function openAdvancedAccessModal({ resumeAsk = false } = {}) {
+      advancedAccessResumeAsk = !!resumeAsk;
+      const modal = document.querySelector("#advanced-access-modal");
+      if (modal) modal.hidden = false;
+    }
+
+    function closeAdvancedAccessModal() {
+      const modal = document.querySelector("#advanced-access-modal");
+      if (modal) modal.hidden = true;
+      advancedAccessResumeAsk = false;
+    }
+
+    async function grantAdvancedAccess() {
+      const res = await fetch("/api/permissions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ file_modify: true }),
+      });
+      if (!res.ok) {
+        toast("Could not save Advanced access");
+        return false;
+      }
+      const data = await res.json();
+      updateAccessStatus(data);
+      toast("Advanced access is on");
+      return true;
+    }
+
+    function activeChat() {
+      return state.chats.find(c => c.id === state.chatId) || null;
+    }
+
+    function renderChatList() {
+      els.chatList.innerHTML = state.chats.map(chat => `
+        <div class="chat-item ${chat.id === state.chatId ? "active" : ""}" data-id="${escapeHtml(chat.id)}">
+          <button type="button" class="chat-pick" style="all:unset;cursor:pointer;display:block;min-width:0">
+            <div class="title">${escapeHtml(chat.title || "Chat")}</div>
+            <div class="meta">${Number(chat.file_count || 0)} file${Number(chat.file_count || 0) === 1 ? "" : "s"}</div>
+          </button>
+          <button type="button" class="edit" title="Rename" aria-label="Rename chat" data-rename="${escapeHtml(chat.id)}">✎</button>
+          <button type="button" class="del" title="Delete chat" data-del="${escapeHtml(chat.id)}">×</button>
+        </div>
+      `).join("");
+      els.chatList.querySelectorAll(".chat-item").forEach(row => {
+        row.querySelector(".chat-pick").onclick = () => selectChat(row.dataset.id);
+        row.querySelector(".edit").onclick = (ev) => {
+          ev.stopPropagation();
+          startInlineRename(row.dataset.id, row);
+        };
+        row.querySelector(".del").onclick = (ev) => {
+          ev.stopPropagation();
+          deleteChat(row.querySelector(".del").dataset.del);
+        };
+      });
+    }
+
+    function openFilePath(path) {
+      if (!path) return;
+      window.open(`/api/file?path=${encodeURIComponent(path)}`, "_blank", "noopener");
+    }
+
+    function bindOpenFileButtons(root) {
+      const scope = root || document;
+      scope.querySelectorAll("[data-open-file]").forEach(el => {
+        if (el._boundOpen) return;
+        el._boundOpen = true;
+        el.onclick = (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          openFilePath(el.getAttribute("data-open-file") || el.dataset.openFile);
+        };
+      });
+    }
+
+    function sourceLineHtml(sources, visible = 3) {
+      const list = (sources || []).filter(s => s && (s.path || s.name));
+      if (!list.length) return "";
+      const shown = list.slice(0, visible).map(s => {
+        const path = s.path || "";
+        const name = s.name || path || "File";
+        if (!path) {
+          return `<span class="chip">${escapeHtml(name)}</span>`;
+        }
+        return `<button type="button" class="chip-open" data-open-file="${escapeHtml(path)}" title="Open ${escapeHtml(name)}">${escapeHtml(name)}</button>`;
+      }).join("");
+      const rest = list.slice(visible);
+      const more = rest.length
+        ? `<button type="button" class="chip-more" data-source-more="${escapeHtml(JSON.stringify(rest.map(s => ({
+            path: s.path || "",
+            name: s.name || s.path || "File",
+          }))))}">+${rest.length} more ▾</button>`
+        : "";
+      return `<div class="source-line">${shown}${more}</div>`;
+    }
+
+    function bindSourceMoreButtons(root) {
+      const scope = root || document;
+      scope.querySelectorAll("[data-source-more]").forEach(btn => {
+        if (btn._boundMore) return;
+        btn._boundMore = true;
+        btn.onclick = (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          let rest = [];
+          try {
+            rest = JSON.parse(btn.getAttribute("data-source-more") || "[]");
+          } catch {
+            rest = [];
+          }
+          const line = btn.closest(".source-line");
+          if (!line) return;
+          rest.forEach(s => {
+            if (!s.path) return;
+            const openBtn = document.createElement("button");
+            openBtn.type = "button";
+            openBtn.className = "chip-open";
+            openBtn.setAttribute("data-open-file", s.path);
+            openBtn.title = `Open ${s.name || s.path}`;
+            openBtn.textContent = s.name || s.path;
+            line.insertBefore(openBtn, btn);
+          });
+          bindOpenFileButtons(line);
+          btn.remove();
+        };
+      });
+    }
+
+    function renderFileChips() {
+      const files = state.chatFiles || [];
+      if (!files.length) {
+        els.fileChips.innerHTML = `<span class="chip">No files in this chat yet</span>`;
+        return;
+      }
+      const visible = 4;
+      const shown = files.slice(0, visible);
+      const rest = files.slice(visible);
+      els.fileChips.innerHTML = shown.map(f =>
+        f.path
+          ? `<button type="button" class="chip" data-open-file="${escapeHtml(f.path)}" title="Open ${escapeHtml(f.name || f.path)}">${escapeHtml(f.name || f.path)}</button>`
+          : `<span class="chip">${escapeHtml(f.name || "File")}</span>`
+      ).join("") + (rest.length
+        ? `<button type="button" class="chip-more" id="files-more-btn" aria-expanded="false">+${rest.length} more ▾</button>
+           <div class="chips-menu" id="files-more-menu" role="menu">
+             ${files.map(f =>
+               f.path
+                 ? `<button type="button" data-open-file="${escapeHtml(f.path)}" title="${escapeHtml(f.path)}">${escapeHtml(f.name || f.path)}</button>`
+                 : `<div class="menu-row">${escapeHtml(f.name || "File")}</div>`
+             ).join("")}
+           </div>`
+        : "");
+      bindOpenFileButtons(els.fileChips);
+      const btn = document.querySelector("#files-more-btn");
+      const menu = document.querySelector("#files-more-menu");
+      if (btn && menu) {
+        btn.onclick = (ev) => {
+          ev.stopPropagation();
+          const open = menu.classList.toggle("open");
+          btn.setAttribute("aria-expanded", open ? "true" : "false");
+          btn.textContent = open ? "Show less ▴" : `+${rest.length} more ▾`;
+        };
+      }
+    }
+
+    function scrollChatToBottom() {
+      const scroller = document.querySelector("#chat-scroll") || els.messages;
+      scroller.scrollTop = scroller.scrollHeight;
+    }
+
+    function renderMessages(messages) {
+      const empty = !messages || !messages.length;
+      if (empty) {
+        els.messages.innerHTML = `<div class="bubble assistant muted" id="messages-empty">Ask anything about the files in this chat.</div>`;
+        return;
+      }
+      els.messages.innerHTML = messages.map(msg => {
+        const role = msg.role === "user" ? "user" : "assistant";
+        const meta = msg.meta || {};
+        const sources = meta.sources || [];
+        const extra = sourceLineHtml(sources);
+        return `<div class="bubble ${role}">${escapeHtml(msg.content || "")}${extra}</div>`;
+      }).join("");
+      bindOpenFileButtons(els.messages);
+      bindSourceMoreButtons(els.messages);
+      scrollChatToBottom();
+    }
+
+    async function loadChats() {
+      const res = await fetch("/api/chats");
+      const data = await res.json();
+      state.chats = data.chats || [];
+      if (!state.chats.length) {
+        const created = await fetch("/api/chats", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title: "My files" }),
+        }).then(r => r.json());
+        state.chats = [created.chat];
+      }
+      if (!state.chatId || !state.chats.some(c => c.id === state.chatId)) {
+        state.chatId = state.chats[0].id;
+      }
+      ensureSession(state.chatId);
+      renderChatList();
+      await selectChat(state.chatId, { skipList: true });
+    }
+
+    async function selectChat(chatId, { skipList = false } = {}) {
+      if (!chatId) return;
+      state.chatId = chatId;
+      ensureSession(chatId);
+      const chat = activeChat();
+      const title = (chat && chat.title) || "Chat";
+      els.chatTitle.textContent = title;
+      els.chatTopic.textContent = title;
+      if (!skipList) renderChatList();
+      const [msgRes, fileRes] = await Promise.all([
+        fetch(`/api/chats/${encodeURIComponent(chatId)}/messages`),
+        fetch(`/api/chats/${encodeURIComponent(chatId)}/files`),
+      ]);
+      const msgData = await msgRes.json();
+      const fileData = await fileRes.json();
+      state.chatFiles = fileData.files || [];
+      state.library = fileData.library || state.library;
+      state.indexedCount = state.chatFiles.length;
+      renderFileChips();
+      renderMessages(msgData.messages || []);
+      els.answer.hidden = true;
+      els.answer.textContent = "";
+      els.sources.innerHTML = "";
+      els.ready.textContent = state.indexedCount
+        ? `${state.indexedCount} file${state.indexedCount === 1 ? "" : "s"} in this chat`
+        : "Add files to this chat";
+      if (!msgData.messages || !msgData.messages.length) {
+        const emptyHint = state.indexedCount
+          ? "Ask anything about the files in this chat."
+          : "This chat is empty. Open Add to attach a file or folder.";
+        els.messages.innerHTML = `<div class="bubble assistant muted" id="messages-empty">${emptyHint}</div>`;
+      }
+      const opts = (state.library && state.library.filter_options) || {};
       fillSelect(document.querySelector("#year-filter"), opts.years || [], "Any year");
       fillSelect(document.querySelector("#country-filter"), opts.countries || [], "Anywhere");
       fillSelect(document.querySelector("#category-filter"), opts.categories || [], "Any category", v => v);
       fillSelect(document.querySelector("#folder-filter"), opts.folders || [], "Any folder");
+      if (state.view === "library") renderLibrary();
+    }
 
-      if (!state.indexedCount && state.view === "search") {
-        // Keep search visible but guide people to Add.
+    async function createChat() {
+      const res = await fetch("/api/chats", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "New chat" }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast("Could not create chat");
+        return;
       }
+      state.chats.unshift(data.chat);
+      await selectChat(data.chat.id);
+      setView("search");
+      toast("New chat");
+    }
+
+    async function deleteChat(chatId) {
+      if (!chatId) return;
+      const ok = window.confirm("Delete this chat? Files on disk stay; only this chat’s history and attachments are removed.");
+      if (!ok) return;
+      await fetch(`/api/chats/${encodeURIComponent(chatId)}`, { method: "DELETE" });
+      if (state.chatId === chatId) state.chatId = "";
+      await loadChats();
+      toast("Chat deleted");
+    }
+
+    async function saveChatTitle(chatId, title) {
+      const next = String(title || "").trim();
+      if (!next) return false;
+      const res = await fetch(`/api/chats/${encodeURIComponent(chatId)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: next }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast("Could not rename");
+        return false;
+      }
+      const idx = state.chats.findIndex(c => c.id === chatId);
+      if (idx >= 0) state.chats[idx] = { ...state.chats[idx], ...data.chat };
+      if (state.chatId === chatId) {
+        els.chatTitle.textContent = data.chat.title;
+        if (els.chatTopic && els.chatTopic.tagName === "H2") {
+          els.chatTopic.textContent = data.chat.title;
+        }
+      }
+      renderChatList();
+      toast("Chat renamed");
+      return true;
+    }
+
+    function startInlineRename(chatId, row) {
+      const chat = state.chats.find(c => c.id === chatId);
+      if (!chat || !row) return;
+      const pick = row.querySelector(".chat-pick");
+      if (!pick || row.querySelector(".rename-input")) return;
+      const input = document.createElement("input");
+      input.className = "rename-input";
+      input.type = "text";
+      input.value = chat.title || "";
+      input.setAttribute("aria-label", "Chat name");
+      pick.replaceWith(input);
+      input.focus();
+      input.select();
+      let done = false;
+      const finish = async (save) => {
+        if (done) return;
+        done = true;
+        const value = input.value;
+        if (save) await saveChatTitle(chatId, value);
+        else renderChatList();
+      };
+      input.onkeydown = (ev) => {
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          finish(true);
+        } else if (ev.key === "Escape") {
+          ev.preventDefault();
+          finish(false);
+        }
+      };
+      input.onblur = () => finish(true);
+    }
+
+    function renameActiveChat() {
+      const chat = activeChat();
+      if (!chat) return;
+      const head = document.querySelector("#chat-head");
+      const titleEl = els.chatTitle;
+      if (!head || !titleEl || head.querySelector(".rename-input")) return;
+      const pen = els.renameChatBtn;
+      const input = document.createElement("input");
+      input.className = "rename-input";
+      input.type = "text";
+      input.value = chat.title || "";
+      input.setAttribute("aria-label", "Chat name");
+      titleEl.replaceWith(input);
+      if (pen) pen.hidden = true;
+      input.focus();
+      input.select();
+      let done = false;
+      const restoreTitle = (title) => {
+        const h1 = document.createElement("h1");
+        h1.id = "chat-title";
+        h1.textContent = title || "Chat";
+        input.replaceWith(h1);
+        els.chatTitle = h1;
+        if (els.chatTopic) els.chatTopic.textContent = title || "Chat";
+        if (pen) pen.hidden = false;
+      };
+      const finish = async (save) => {
+        if (done) return;
+        done = true;
+        const value = input.value;
+        if (save) {
+          const ok = await saveChatTitle(chat.id, value);
+          restoreTitle(ok ? (activeChat()?.title || value) : (chat.title || "Chat"));
+        } else {
+          restoreTitle(chat.title || "Chat");
+        }
+      };
+      input.onkeydown = (ev) => {
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          finish(true);
+        } else if (ev.key === "Escape") {
+          ev.preventDefault();
+          finish(false);
+        }
+      };
+      input.onblur = () => finish(true);
+    }
+
+    function applySettingsFromInfo(info) {
+      const prefs = (info && info.settings) || {};
+      if (prefs.answer_mode) {
+        state.answerMode = prefs.answer_mode;
+        localStorage.setItem("shelf-answer-mode", prefs.answer_mode);
+      }
+      state.geminiKeySet = !!prefs.gemini_key_set || !!info.gemini_configured;
+      state.geminiKeyHint = prefs.gemini_key_hint || "";
+      state.geminiModel = prefs.gemini_model || info.gemini_model || "";
+      const status = document.querySelector("#settings-key-status");
+      if (status) {
+        status.textContent = state.geminiKeySet
+          ? `Key saved on this computer${state.geminiKeyHint ? " (" + state.geminiKeyHint + ")" : ""}. Local answers still work offline.`
+          : "No key saved on this computer yet. Search works without one.";
+      }
+      const modeEl = document.querySelector("#settings-mode");
+      if (modeEl) modeEl.value = state.answerMode || "auto";
+      const modelEl = document.querySelector("#settings-gemini-model");
+      if (modelEl && !modelEl.value) modelEl.value = state.geminiModel || "";
+      const keyEl = document.querySelector("#settings-gemini-key");
+      if (keyEl) keyEl.placeholder = state.geminiKeySet ? "•••• saved — paste to replace" : "Paste key from Google AI Studio";
+    }
+
+    function openSettingsModal() {
+      const modal = document.querySelector("#settings-modal");
+      if (!modal) return;
+      const modeEl = document.querySelector("#settings-mode");
+      if (modeEl) modeEl.value = state.answerMode || "auto";
+      const modelEl = document.querySelector("#settings-gemini-model");
+      if (modelEl) modelEl.value = state.geminiModel || "";
+      const keyEl = document.querySelector("#settings-gemini-key");
+      if (keyEl) keyEl.value = "";
+      modal.hidden = false;
+    }
+
+    function closeSettingsModal() {
+      const modal = document.querySelector("#settings-modal");
+      if (modal) modal.hidden = true;
+    }
+
+    async function saveSettingsFromModal({ clearKey = false } = {}) {
+      const mode = (document.querySelector("#settings-mode") || {}).value || "auto";
+      const model = ((document.querySelector("#settings-gemini-model") || {}).value || "").trim();
+      const keyInput = document.querySelector("#settings-gemini-key");
+      const body = { answer_mode: mode, gemini_model: model };
+      if (clearKey) body.clear_gemini_key = true;
+      else if (keyInput && keyInput.value.trim()) body.gemini_api_key = keyInput.value.trim();
+      const res = await fetch("/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast(data.detail || "Could not save settings");
+        return;
+      }
+      applySettingsFromInfo({ settings: data, gemini_configured: data.gemini_key_set });
+      if (data.gemini_check && data.gemini_check.ok === false) {
+        toast("Saved, but Gemini check failed");
+      } else {
+        toast(clearKey ? "Key cleared" : "Settings saved");
+      }
+      if (keyInput) keyInput.value = "";
+      closeSettingsModal();
+    }
+
+    async function loadInfoAndFilters() {
+      const infoRes = await fetch("/api/info");
+      const info = await infoRes.json();
+      updateAccessStatus(info.permissions || {});
+      applySettingsFromInfo(info);
+      if (info.default_chat_id && !state.chatId) {
+        state.chatId = info.default_chat_id;
+        ensureSession(state.chatId);
+      }
+      await loadChats();
     }
 
     function renderLibrary() {
       const lib = state.library;
       if (!lib || !lib.total) {
-        els.libraryBody.innerHTML = `<p class="hint">No files on your Shelf yet. Use Add to choose a folder.</p>`;
+        els.libraryBody.innerHTML = `<p class="hint">No files in this chat yet. Use Add to attach a file or folder.</p>`;
         return;
       }
       const groups = lib[state.libGroup] || [];
@@ -717,7 +1937,8 @@
     }
 
     async function loadLibrary() {
-      const res = await fetch("/api/library");
+      const q = state.chatId ? `?chat_id=${encodeURIComponent(state.chatId)}` : "";
+      const res = await fetch(`/api/library${q}`);
       state.library = await res.json();
       renderLibrary();
     }
@@ -763,7 +1984,10 @@
         els.sources.innerHTML = "";
         return;
       }
-      els.sources.innerHTML = hits.map((hit, i) => {
+      const visible = 3;
+      const shown = hits.slice(0, visible);
+      const restCount = Math.max(0, hits.length - visible);
+      const detail = hits.map((hit, i) => {
         const path = hit.path || "";
         const name = (hit.name || path || "File").toString().split("/").pop();
         const place = [hit.city, hit.country].filter(Boolean).join(", ");
@@ -792,6 +2016,51 @@
           </div>
         </article>`;
       }).join("");
+      els.sources.innerHTML = `
+        <div class="sources-strip" id="sources-strip">
+          <span class="label">Sources</span>
+          <div class="names">
+            ${shown.map(hit => {
+              const path = hit.path || "";
+              const name = (hit.name || path || "File").toString().split("/").pop();
+              return `<button type="button" class="chip" title="${escapeHtml(path)}" data-open="${escapeHtml(path)}">${escapeHtml(name)}</button>`;
+            }).join("")}
+          </div>
+          ${hits.length > 1 || restCount
+            ? `<button type="button" class="chip-more" id="sources-more-btn" aria-expanded="false">${
+                restCount > 0 ? `+${restCount} more ▾` : "Details ▾"
+              }</button>`
+            : ""}
+          ${restCount > 0 ? `
+            <div class="chips-menu" id="sources-more-menu" role="menu">
+              ${hits.map(hit => {
+                const path = hit.path || "";
+                const name = (hit.name || path || "File").toString().split("/").pop();
+                return `<button type="button" title="${escapeHtml(path)}" data-open="${escapeHtml(path)}">${escapeHtml(name)}</button>`;
+              }).join("")}
+            </div>` : ""}
+        </div>
+        <div class="sources-detail" id="sources-detail">${detail}</div>`;
+      const moreBtn = document.querySelector("#sources-more-btn");
+      const menu = document.querySelector("#sources-more-menu");
+      const detailEl = document.querySelector("#sources-detail");
+      if (moreBtn) {
+        moreBtn.onclick = (ev) => {
+          ev.stopPropagation();
+          const openDetail = detailEl && detailEl.classList.toggle("open");
+          if (menu) menu.classList.toggle("open", Boolean(openDetail));
+          moreBtn.setAttribute("aria-expanded", openDetail ? "true" : "false");
+          if (restCount > 0) {
+            moreBtn.textContent = openDetail ? "Show less ▴" : `+${restCount} more ▾`;
+          } else {
+            moreBtn.textContent = openDetail ? "Hide details ▴" : "Details ▾";
+          }
+        };
+      }
+      els.sources.querySelectorAll("[data-open]").forEach(btn => {
+        btn.setAttribute("data-open-file", btn.dataset.open || "");
+      });
+      bindOpenFileButtons(els.sources);
       els.sources.querySelectorAll("[data-copy]").forEach(btn => {
         btn.onclick = () => copyPath(btn.dataset.copy);
       });
@@ -810,26 +2079,32 @@
     document.querySelector("#search-form").onsubmit = async (event) => {
       event.preventDefault();
       const question = els.question.value.trim();
+      if (!state.chatId) {
+        await loadChats();
+      }
       if (!state.indexedCount) {
-        els.answer.className = "answer muted";
-        els.answer.textContent = "Add a folder first (open the Add tab), then search.";
-        els.sources.innerHTML = "";
+        toast("Add a file or folder to this chat first");
         setView("add");
         return;
       }
       if (!question) {
-        els.answer.className = "answer muted";
-        els.answer.textContent = "Type what you are looking for.";
+        toast("Type what you are looking for");
         return;
       }
       const askBtn = document.querySelector("#ask-btn");
       askBtn.disabled = true;
-      els.answer.className = "answer muted";
-      els.answer.textContent = "Looking through your files…";
+      const empty = document.querySelector("#messages-empty");
+      if (empty) empty.remove();
+      els.messages.insertAdjacentHTML("beforeend", `<div class="bubble user">${escapeHtml(question)}</div>`);
+      els.messages.insertAdjacentHTML("beforeend", `<div class="bubble assistant muted" id="pending-reply">Looking through this chat’s files…</div>`);
+      scrollChatToBottom();
+      els.question.value = "";
+      els.answer.hidden = true;
       els.sources.innerHTML = "";
       const body = {
         question,
-        mode: "local",
+        mode: state.answerMode || "auto",
+        chat_id: state.chatId,
         session_id: ensureSession(),
         kind: document.querySelector("#kind-filter").value || "any",
         year: document.querySelector("#year-filter").value || "",
@@ -852,30 +2127,33 @@
         });
         clearTimeout(timer);
         askBtn.disabled = false;
+        const pending = document.querySelector("#pending-reply");
         if (!res.ok) {
           const err = await res.json().catch(() => ({}));
-          els.answer.className = "answer";
-          els.answer.textContent = err.detail || "Something went wrong while searching.";
+          if (pending) pending.textContent = err.detail || "Something went wrong while searching.";
           return;
         }
         const data = await res.json();
-        ensureSession(data.session_id);
+        ensureSession(data.chat_id || data.session_id);
         const hits = data.sources || [];
         const answerText = data.answer || (
           hits.length ? "Here are the best matches from your files." : "I couldn’t find a matching file."
         );
-        els.answer.className = "answer";
         state.renamePlan = data.rename_plan || [];
+        if (pending) pending.remove();
         if (data.needs_access) {
+          els.answer.hidden = false;
+          els.answer.className = "answer";
           els.answer.style.whiteSpace = "normal";
           els.answer.innerHTML = `
             <div>${escapeHtml(answerText)}</div>
-            <div class="access-box" style="display:block;margin-top:14px;padding-top:14px;border-top:1px solid #d7e6dd">
+            <div class="access-box" style="display:block;margin-top:14px;padding-top:14px;border-top:1px solid var(--bubble-border)">
               <p style="margin:0 0 12px;color:var(--mute);font-size:0.92rem">
-                Shelf only changes names if you say yes. You can turn this off later in Add.
+                This needs <strong>Advanced access</strong> so Shelf can change files and folders when you ask.
+                You’ll see a short terms summary before anything is turned on.
               </p>
               <div class="actions">
-                <button class="btn primary" type="button" id="allow-access-btn">Allow access</button>
+                <button class="btn primary" type="button" id="allow-access-btn">Review Advanced access…</button>
                 <button class="btn" type="button" id="deny-access-btn">Not now</button>
               </div>
             </div>`;
@@ -884,31 +2162,47 @@
           return;
         }
         if (data.needs_confirm && state.renamePlan.length) {
+          els.answer.hidden = false;
+          els.answer.className = "answer";
           els.answer.style.whiteSpace = "pre-wrap";
           els.answer.innerHTML = `
             <div style="white-space:pre-wrap">${escapeHtml(answerText)}</div>
             <div class="actions" style="margin-top:14px">
-              <button class="btn primary" type="button" id="apply-rename-btn">Rename now</button>
+              <button class="btn primary" type="button" id="apply-rename-btn">Apply changes</button>
               <button class="btn" type="button" id="cancel-rename-btn">Cancel</button>
             </div>`;
           bindRenameButtons();
           renderSources(hits);
           return;
         }
-        els.answer.style.whiteSpace = "pre-wrap";
-        els.answer.textContent = answerText;
-        if (!hits.length) {
-          els.sources.innerHTML = "";
-          return;
-        }
+        els.messages.insertAdjacentHTML(
+          "beforeend",
+          `<div class="bubble assistant">${escapeHtml(answerText)}${sourceLineHtml(hits)}</div>`
+        );
+        bindOpenFileButtons(els.messages);
+        bindSourceMoreButtons(els.messages);
+        scrollChatToBottom();
         renderSources(hits);
+        // Refresh titles / file counts after auto-title.
+        const chats = await fetch("/api/chats").then(r => r.json()).catch(() => null);
+        if (chats && chats.chats) {
+          state.chats = chats.chats;
+          renderChatList();
+          const chat = activeChat();
+          if (chat) {
+            els.chatTitle.textContent = chat.title;
+            els.chatTopic.textContent = chat.title;
+          }
+        }
       } catch (err) {
         clearTimeout(timer);
         askBtn.disabled = false;
-        els.answer.className = "answer";
-        els.answer.textContent = err.name === "AbortError"
-          ? "That search took too long. Try a simpler question."
-          : "Could not reach Shelf. Is it still running?";
+        const pending = document.querySelector("#pending-reply");
+        if (pending) {
+          pending.textContent = err.name === "AbortError"
+            ? "That search took too long. Try a simpler question."
+            : "Could not reach Shelf. Is it still running?";
+        }
       }
     };
 
@@ -917,12 +2211,17 @@
       const discovered = Number(p.discovered || 0);
       const processed = Number(p.processed || 0);
       const pending = Number(p.pending || 0);
+      const unchanged = Number(p.unchanged || 0);
+      const skipped = Number(p.skipped || 0);
       const failed = Number(p.failed || 0);
       els.mDiscovered.textContent = discovered;
       els.mProcessed.textContent = processed;
       els.mPending.textContent = pending;
+      if (els.mUnchanged) els.mUnchanged.textContent = unchanged;
+      if (els.mSkipped) els.mSkipped.textContent = skipped;
       els.mFailed.textContent = failed;
-      const pct = discovered ? Math.min(100, Math.round((processed / discovered) * 100)) : 0;
+      const done = processed + unchanged + skipped + failed;
+      const pct = discovered ? Math.min(100, Math.round((done / discovered) * 100)) : 0;
       els.progressBar.style.width = `${pct}%`;
       const lines = job.log || [];
       const last = lines[lines.length - 1] || "";
@@ -969,17 +2268,18 @@
         clearInterval(state.poll);
         state.poll = null;
       }
-      await loadInfoAndFilters();
+      await selectChat(state.chatId);
       if (state.view === "library") renderLibrary();
     }
 
     async function startIndex(body) {
       els.addLog.textContent = "Starting…";
       els.progress.hidden = false;
+      const payload = { ...body, chat_id: state.chatId || ensureSession() };
       const res = await fetch("/api/index", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+        body: JSON.stringify(payload),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
@@ -1097,9 +2397,9 @@
         els.addLog.textContent = "Choose a place and folder first.";
         return;
       }
-      const ok = window.confirm(`Add files from this folder?\n\n${state.currentPath}\n\nShelf will prepare up to 80 files. Your originals stay put.`);
+      const ok = window.confirm(`Add this folder to the current chat?\n\n${state.currentPath}\n\nYour originals stay put. Only this chat will search these files.`);
       if (!ok) return;
-      startIndex({ path: state.currentPath, max_files: 80 });
+      startIndex({ path: state.currentPath, max_files: null });
     };
 
     document.querySelector("#index-file-btn").onclick = () => {
@@ -1136,21 +2436,7 @@
       const allowBtn = document.querySelector("#allow-access-btn");
       const denyBtn = document.querySelector("#deny-access-btn");
       if (allowBtn) {
-        allowBtn.onclick = async () => {
-          const res = await fetch("/api/permissions", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ file_modify: true }),
-          });
-          if (!res.ok) {
-            toast("Could not save permission");
-            return;
-          }
-          const data = await res.json();
-          updateAccessStatus(data);
-          toast("Access allowed");
-          document.querySelector("#search-form").requestSubmit();
-        };
+        allowBtn.onclick = () => openAdvancedAccessModal({ resumeAsk: true });
       }
       if (denyBtn) {
         denyBtn.onclick = async () => {
@@ -1162,7 +2448,7 @@
           const data = await res.json().catch(() => ({}));
           updateAccessStatus(data);
           els.answer.className = "answer";
-          els.answer.textContent = "Okay — I’ll keep searching only, and won’t rename or move files.";
+          els.answer.textContent = "Okay — I’ll keep searching only. Advanced access stays off, so I won’t change files or folders.";
           toast("Kept search-only");
         };
       }
@@ -1180,6 +2466,7 @@
             body: JSON.stringify({
               confirm: true,
               session_id: ensureSession(),
+              chat_id: state.chatId,
               items: state.renamePlan,
             }),
           });
@@ -1191,29 +2478,53 @@
           }
           const applied = data.applied || [];
           const failed = data.failed || [];
-          const lines = applied.length ? ["Done — renamed:"] : ["Nothing was renamed."];
+          const lines = applied.length ? ["Done — these changes were applied:"] : ["Nothing was changed."];
           applied.forEach(item => lines.push(`• ${item.old_name} → ${item.new_name}`));
           if (failed.length) {
-            lines.push("Could not rename:");
+            lines.push("Could not apply:");
             failed.forEach(item => lines.push(`• ${item.error}`));
           }
           els.answer.style.whiteSpace = "pre-wrap";
           els.answer.textContent = lines.join("\n");
           state.renamePlan = [];
           els.sources.innerHTML = "";
-          toast(applied.length ? "Renamed" : "Rename failed");
+          toast(applied.length ? "Changes applied" : "Could not apply changes");
           await loadInfoAndFilters();
         };
       }
       if (cancelBtn) {
         cancelBtn.onclick = () => {
           state.renamePlan = [];
-          els.answer.textContent = "Okay — cancelled. No files were renamed.";
+          els.answer.textContent = "Okay — cancelled. No files or folders were changed.";
           els.sources.innerHTML = "";
           toast("Cancelled");
         };
       }
     }
+
+    document.querySelector("#enable-advanced-btn").onclick = () => {
+      openAdvancedAccessModal({ resumeAsk: false });
+    };
+
+    document.querySelector("#advanced-access-continue").onclick = async () => {
+      const resume = advancedAccessResumeAsk;
+      const ok = await grantAdvancedAccess();
+      closeAdvancedAccessModal();
+      if (ok && resume) {
+        document.querySelector("#search-form").requestSubmit();
+      }
+    };
+
+    document.querySelector("#advanced-access-cancel").onclick = () => {
+      closeAdvancedAccessModal();
+      toast("Advanced access not enabled");
+    };
+
+    document.querySelector("#advanced-access-modal").addEventListener("click", (event) => {
+      if (event.target === event.currentTarget) {
+        closeAdvancedAccessModal();
+      }
+    });
 
     document.querySelector("#revoke-access-btn").onclick = async () => {
       const res = await fetch("/api/permissions", {
@@ -1223,7 +2534,7 @@
       });
       const data = await res.json().catch(() => ({}));
       updateAccessStatus(data);
-      toast("Rename access turned off");
+      toast("Advanced access turned off");
     };
 
     document.querySelector("#clear-btn").onclick = async () => {
@@ -1258,6 +2569,42 @@
       if (cfg) els.excludeDirs.value = (cfg.exclude_dirs || []).join("\n");
     }
 
+    els.newChatBtn.onclick = () => createChat();
+    els.renameChatBtn.onclick = () => renameActiveChat();
+    document.querySelector("#settings-btn").onclick = () => openSettingsModal();
+    document.querySelector("#settings-cancel").onclick = () => closeSettingsModal();
+    document.querySelector("#settings-save").onclick = () => saveSettingsFromModal();
+    document.querySelector("#settings-clear-key").onclick = () => saveSettingsFromModal({ clearKey: true });
+    document.querySelector("#settings-modal").addEventListener("click", (event) => {
+      if (event.target === event.currentTarget) closeSettingsModal();
+    });
+    document.querySelector("#theme-toggle").onclick = () => {
+      const current = document.documentElement.getAttribute("data-theme") || "light";
+      applyTheme(current === "dark" ? "light" : "dark");
+    };
+    document.addEventListener("click", (ev) => {
+      document.querySelectorAll(".chips-menu.open").forEach(menu => {
+        if (menu.contains(ev.target)) return;
+        const wrap = menu.parentElement;
+        if (wrap && wrap.contains(ev.target) && ev.target.closest(".chip-more")) return;
+        menu.classList.remove("open");
+        const btn = wrap && wrap.querySelector(".chip-more");
+        if (btn) {
+          btn.setAttribute("aria-expanded", "false");
+          const count = (menu.querySelectorAll("button, .menu-row").length || 0);
+          if (btn.id === "files-more-btn") {
+            const visible = 4;
+            const rest = Math.max(0, count - visible);
+            btn.textContent = rest > 0 ? `+${rest} more ▾` : "More ▾";
+          } else if (btn.id === "sources-more-btn") {
+            const detail = document.querySelector("#sources-detail");
+            if (detail) detail.classList.remove("open");
+            const rest = Math.max(0, count - 3);
+            btn.textContent = rest > 0 ? `+${rest} more ▾` : "Details ▾";
+          }
+        }
+      });
+    });
     loadInfoAndFilters();
     pollJob();
     bootBrowser();

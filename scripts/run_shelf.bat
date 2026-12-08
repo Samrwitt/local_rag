@@ -99,9 +99,17 @@ if errorlevel 1 (
   echo.
 )
 
+if exist "%ROOT%\models\all-MiniLM-L6-v2\config.json" (
+  echo Bundled MiniLM found — search can run offline after packages install.
+  echo [%DATE% %TIME%] Bundled MiniLM OK>> "%LOG%"
+) else (
+  echo Note: models\all-MiniLM-L6-v2 missing — dense search needs a HF cache.
+  echo [%DATE% %TIME%] MiniLM missing>> "%LOG%"
+)
+
 if not exist "%ROOT%\.env" if exist "%ROOT%\.env.example" (
   copy /Y "%ROOT%\.env.example" "%ROOT%\.env" >nul
-  echo Created .env — optional: add GEMINI_API_KEY for AI answers.
+  echo Created .env — optional Gemini key via Settings in the app, or GEMINI_API_KEY here.
 )
 
 echo [%DATE% %TIME%] Launching desktop_app.py>> "%LOG%"

@@ -1,4 +1,9 @@
-"""Local consent for file-changing actions (rename/move). Never implied."""
+"""Local consent for Advanced access.
+
+Covers file and folder actions the user asks for: rename, move, copy,
+create folders, and arranging. Never deletes. Never implied — the user
+must explicitly continue after seeing the terms summary.
+"""
 
 from __future__ import annotations
 

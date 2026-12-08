@@ -77,7 +77,13 @@ bootstrap() {
 
   if [[ ! -f "$ROOT/.env" && -f "$ROOT/.env.example" ]]; then
     cp "$ROOT/.env.example" "$ROOT/.env"
-    log "Created .env from example — add GEMINI_API_KEY if you want AI answers."
+    log "Created .env from example — optional: set GEMINI_API_KEY, or use Settings in the app."
+  fi
+
+  if [[ ! -f "$ROOT/models/all-MiniLM-L6-v2/config.json" ]]; then
+    log "Note: models/all-MiniLM-L6-v2 missing — dense search needs a HF cache or vendor_minilm.sh."
+  else
+    log "Bundled MiniLM found — search can run offline after packages install."
   fi
 
   echo "$py"

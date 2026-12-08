@@ -18,8 +18,14 @@ import webbrowser
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
+if getattr(sys, "frozen", False):
+    ROOT = Path(sys.executable).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+# Dev layout: package lives next to desktop_app.py
+_pkg = Path(__file__).resolve().parent if not getattr(sys, "frozen", False) else ROOT
+if str(_pkg) not in sys.path:
+    sys.path.insert(0, str(_pkg))
 
 from local_rag.envload import load_dotenv
 
@@ -46,6 +52,26 @@ def _wait_ready(url: str, timeout: float = 60.0) -> bool:
     return False
 
 
+def _start_server_frozen(host: str, port: int):
+    """In-process uvicorn when running as a PyInstaller binary."""
+    import uvicorn
+    from local_rag.server import app
+
+    config = uvicorn.Config(app, host=host, port=port, log_level="warning")
+    server = uvicorn.Server(config)
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    return server, thread
+
+
+def _start_server_subprocess(host: str, port: int):
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "local_rag", "serve", "--host", host, "--port", str(port)],
+        cwd=str(ROOT),
+    )
+    return proc
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Launch Shelf as a desktop app")
     parser.add_argument("--host", default="127.0.0.1")
@@ -56,16 +82,18 @@ def main() -> int:
 
     host, port = args.host, args.port
     url = f"http://{host}:{port}/"
+    frozen = getattr(sys, "frozen", False)
 
     own_server = False
     proc = None
+    server = None
     if _port_free(host, port):
         own_server = True
-        proc = subprocess.Popen(
-            [sys.executable, "-m", "local_rag", "serve", "--host", host, "--port", str(port)],
-            cwd=str(ROOT),
-        )
         print(f"Starting Shelf on {url}")
+        if frozen:
+            server, _thread = _start_server_frozen(host, port)
+        else:
+            proc = _start_server_subprocess(host, port)
         if not _wait_ready(url):
             print("Server did not become ready in time.", file=sys.stderr)
             if proc:
@@ -80,9 +108,17 @@ def main() -> int:
                 proc.wait()
             except KeyboardInterrupt:
                 proc.terminate()
+        elif server:
+            try:
+                while True:
+                    time.sleep(1)
+            except KeyboardInterrupt:
+                server.should_exit = True
         return 0
 
-    if args.browser:
+    use_browser = args.browser or frozen  # frozen default: browser (no pywebview ship)
+
+    if use_browser:
         webbrowser.open(url)
         print("Opened in your browser. Press Ctrl+C to stop.")
         try:
@@ -96,6 +132,8 @@ def main() -> int:
         finally:
             if proc:
                 proc.terminate()
+            if server:
+                server.should_exit = True
         return 0
 
     # Prefer a native window via pywebview when available.
@@ -116,12 +154,17 @@ def main() -> int:
         finally:
             if proc:
                 proc.terminate()
+            if server:
+                server.should_exit = True
         return 0
 
     window = webview.create_window("Shelf", url, width=1100, height=780)
+
     def _on_closed():
         if proc and own_server:
             proc.terminate()
+        if server and own_server:
+            server.should_exit = True
 
     try:
         window.events.closed += _on_closed
@@ -130,6 +173,8 @@ def main() -> int:
     webview.start()
     if proc and own_server:
         proc.terminate()
+    if server and own_server:
+        server.should_exit = True
     return 0
 
 

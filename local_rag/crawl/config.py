@@ -18,20 +18,29 @@ _FALLBACK = {
         ".venv",
         "venv",
         ".cache",
-        "local_rag",
-        "Shelf-app",
-        "Shelf",
     ],
     "exclude_filenames": [
+        "desktop_app.py",
+        "run-shelf",
+        "shelf-start",
+        ".env",
+        ".env.local",
+        "credentials.json",
+        "secrets.json",
+        "id_rsa",
+        "id_ed25519",
+    ],
+    "exclude_name_prefixes": [],
+    "exclude_suffixes": [".pyc", ".log", ".egg-info", ".tmp", ".swp", ".pem", ".key"],
+    "shelf_only_exclude_filenames": [
         "readme",
         "readme.md",
         "requirements.txt",
         "desktop_app.py",
     ],
-    "exclude_name_prefixes": ["readme"],
-    "exclude_suffixes": [".pyc", ".log", ".egg-info"],
     "max_depth": None,
     "follow_symlinks": False,
+    "authorized_roots": [],
 }
 
 
@@ -41,8 +50,10 @@ class CrawlConfig:
     exclude_filenames: set[str] = field(default_factory=set)
     exclude_name_prefixes: tuple[str, ...] = ()
     exclude_suffixes: set[str] = field(default_factory=set)
+    shelf_only_exclude_filenames: set[str] = field(default_factory=set)
     max_depth: int | None = None
     follow_symlinks: bool = False
+    authorized_roots: list[str] = field(default_factory=list)
 
 
 def load_crawl_config(path: Path | None = None) -> CrawlConfig:
@@ -58,6 +69,10 @@ def load_crawl_config(path: Path | None = None) -> CrawlConfig:
         exclude_filenames={str(x).lower() for x in (raw.get("exclude_filenames") or [])},
         exclude_name_prefixes=tuple(str(x).lower() for x in (raw.get("exclude_name_prefixes") or [])),
         exclude_suffixes={str(x).lower() for x in (raw.get("exclude_suffixes") or [])},
+        shelf_only_exclude_filenames={
+            str(x).lower() for x in (raw.get("shelf_only_exclude_filenames") or [])
+        },
         max_depth=raw.get("max_depth"),
         follow_symlinks=bool(raw.get("follow_symlinks")),
+        authorized_roots=[str(x) for x in (raw.get("authorized_roots") or [])],
     )

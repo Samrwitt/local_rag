@@ -1,18 +1,31 @@
 Shelf — how to open it
 
 ========================================
-WINDOWS (easiest)
+ONE-CLICK APP (if you received Shelf-linux.zip or Shelf-windows.zip)
+========================================
+1. Unzip the folder.
+2. Linux: double-click “Shelf” or “Shelf.desktop”
+   Windows: double-click Shelf.exe or Run-Shelf.bat
+3. A browser window opens with Shelf.
+4. Optional AI: open Settings in the app and paste YOUR Gemini key
+   (never reuse someone else’s key).
+
+Search works offline. No Python install needed for these builds.
+
+========================================
+WINDOWS (source zip / Run-Shelf.bat)
 ========================================
 1. Unzip Shelf-app.zip (you get a folder named Shelf).
 2. Double-click:  Run-Shelf.bat
    (or scripts\run_shelf.bat — same thing)
-3. First run needs internet and can take several minutes.
-   It creates .venv and installs packages automatically.
+3. First run needs internet for Python packages (a few minutes).
+   The embedding model is usually already inside models\ — no HF download.
 4. A browser window opens with Shelf.
 
 In the app:
   - Step 1: Add files (pick Place → folder → file)
   - Step 2: Ask anything
+  - Settings: optional Gemini key for richer answers
   - If Add is locked, click "Stop indexing"
   - Prefer adding one file; whole-folder add is limited to ~80 files
 
@@ -21,19 +34,18 @@ If it says Python was not found:
   - CHECK: "Add python.exe to PATH"
   - Open a NEW window and run Run-Shelf.bat again
 
-Optional AI: edit .env and set GEMINI_API_KEY=...
-Search works without that.
-
 If it fails: send data\shelf-launch.log
 
 ========================================
-LINUX / macOS
+LINUX / macOS (source zip)
 ========================================
-Use Terminal (double-click .sh often fails):
+Preferred: open Terminal and run:
 
   cd ~/Desktop/Shelf
   chmod +x Run-Shelf.sh scripts/run_shelf.sh
   ./Run-Shelf.sh
+
+You can also try double-clicking Shelf.desktop (may need “Allow launching”).
 
 If Python is missing (Ubuntu/Debian):
 
@@ -44,4 +56,16 @@ Optional OCR:
 
   sudo apt install -y tesseract-ocr
 
+Gemini (optional): Settings in the app, or edit .env and set GEMINI_API_KEY=…
+Search works without that.
+
 If it fails: send data/shelf-launch.log
+
+========================================
+FOR THE PERSON WHO BUILDS THE ZIP
+========================================
+- Always use ./scripts/build_share_zip.sh (or the PyInstaller build scripts).
+- Never send your .env or data/index.sqlite.
+- Run scripts/vendor_minilm.sh once so models/ ships offline weights.
+- Windows .exe: build on Windows with scripts\build_windows.ps1
+- Linux app: build on Linux with scripts/build_linux.sh

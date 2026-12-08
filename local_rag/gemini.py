@@ -19,8 +19,10 @@ def default_model() -> str:
 DEFAULT_MODEL = default_model()
 
 
-def gemini_configured() -> bool:
-    return bool((os.environ.get("GEMINI_API_KEY") or "").strip())
+def gemini_configured(api_key: str | None = None) -> bool:
+    from local_rag.user_settings import resolved_gemini_key
+
+    return bool(resolved_gemini_key(api_key))
 
 
 def call_gemini(
@@ -31,10 +33,13 @@ def call_gemini(
     model: str | None = None,
     timeout: int = 90,
 ) -> str:
-    key = (api_key or os.environ.get("GEMINI_API_KEY") or "").strip()
+    from local_rag.user_settings import get_settings, resolved_gemini_key
+
+    key = resolved_gemini_key(api_key)
     if not key:
         raise RuntimeError("GEMINI_API_KEY is not set")
-    model_id = (model or default_model()).strip()
+    saved_model = (get_settings().get("gemini_model") or "").strip()
+    model_id = (model or saved_model or default_model()).strip()
     messages = build_messages(question, hits)
     system = next((m["content"] for m in messages if m["role"] == "system"), SYSTEM_PROMPT)
     user = next((m["content"] for m in messages if m["role"] == "user"), question)
@@ -92,10 +97,13 @@ def verify_gemini(api_key: str | None = None, model: str | None = None) -> dict:
     """Lightweight connectivity check — does not print the key."""
     import time
 
-    key = (api_key or os.environ.get("GEMINI_API_KEY") or "").strip()
+    from local_rag.user_settings import get_settings, resolved_gemini_key
+
+    key = resolved_gemini_key(api_key)
     if not key:
         return {"ok": False, "error": "GEMINI_API_KEY missing"}
-    model_id = (model or default_model()).strip()
+    saved_model = (get_settings().get("gemini_model") or "").strip()
+    model_id = (model or saved_model or default_model()).strip()
     candidates = [model_id, "gemini-3.8-flash", "gemini-flash-latest"]
     seen = set()
     last_error = None

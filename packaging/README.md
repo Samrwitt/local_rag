@@ -2,47 +2,65 @@
 
 Shelf runs **on their computer** and only sees **their** files.
 
-## Easiest: send the zip
+## Do not ship
 
-From this project:
+- Your `.env` (secrets / Gemini key)
+- Your `data/index.sqlite` (personal search index)
+- Anything under `~/.config/shelf/` (their machine gets its own settings)
+
+`scripts/build_share_zip.sh` and the PyInstaller builders strip these automatically.
+
+## Easiest share: source zip (Python required once)
 
 ```bash
+./scripts/vendor_minilm.sh          # once — bundles MiniLM for offline search
 ./scripts/build_share_zip.sh
 ```
 
-That writes:
+Writes:
 
 - `~/Desktop/Shelf/` — ready folder  
 - `~/Desktop/Shelf-app.zip` — what to send  
 
-**Do not** include your `.env` or your `data/index.sqlite` (the script already excludes them).
+First run still needs network for `pip` / torch. Search itself does **not** need Hugging Face if `models/all-MiniLM-L6-v2` is in the zip.
 
-## On their PC (send them START_HERE.txt — also inside the zip)
+## One-click apps (no system Python)
 
-**Do not tell them to only double-click the .sh** — on Linux that often opens an editor or flashes and closes.
+PyInstaller **cannot cross-compile**. Build on each OS.
 
-Tell them:
-
-1. Unzip `Shelf-app.zip`
-2. Open **Terminal**
-3. Run:
+### Linux (this machine)
 
 ```bash
-cd ~/Desktop/Shelf          # or wherever they unzipped
-chmod +x Run-Shelf.sh scripts/run_shelf.sh
-./Run-Shelf.sh
+./scripts/vendor_minilm.sh
+./scripts/build_linux.sh
 ```
 
-4. First run needs **internet** and can take several minutes (`python3` + `python3-venv` required).
-5. If Python is missing: `sudo apt install -y python3 python3-venv python3-pip`
-6. Optional: edit `.env` and add `GEMINI_API_KEY`
+Produces `dist/Shelf/` and `~/Desktop/Shelf-linux.zip`.
+Strangers unzip → double-click `Shelf` or `Shelf.desktop`.
 
-Windows: `scripts\run_shelf.bat` (Python from python.org).
+### Windows (must run on Windows)
 
-If it fails: send you `Shelf/data/shelf-launch.log`.
+```powershell
+# After copying a vendored models\all-MiniLM-L6-v2 onto that machine:
+.\scripts\build_windows.ps1
+```
+
+Produces `dist\Shelf\` and `Desktop\Shelf-windows.zip`.
+Strangers unzip → double-click `Shelf.exe` or `Run-Shelf.bat`.
+
+## Gemini for strangers
+
+- Local answers always work.
+- In the app: **Settings** → paste **their** Gemini key (stored under `~/.config/shelf/` or `%APPDATA%\Shelf`, never in the zip).
+- Developers can still use `.env` / `GEMINI_API_KEY`.
+
+## Release check
+
+```bash
+PYTHONPATH=. python3 -m local_rag file-eval
+```
 
 ## Notes
 
 - Trash / clear in the app wipes the search cache only — never their real files.
-- Project README / Shelf source folders are skipped when indexing so they do not become fake “trip” results.
-- Release check before you ship: `PYTHONPATH=. python3 -m local_rag file-eval`
+- Prefer the build scripts over hand-zipping the project folder.

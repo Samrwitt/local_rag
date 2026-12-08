@@ -28,6 +28,7 @@ from local_rag.place import interpret_place
 TEXT_EXT = {".txt", ".md", ".markdown", ".csv", ".json", ".html", ".htm", ".rst", ".log"}
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff", ".bmp", ".gif", ".heic", ".heif"}
 VIDEO_EXT = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"}
+AUDIO_EXT = {".mp3", ".wav", ".m4a", ".flac", ".ogg", ".aac", ".wma", ".aiff", ".opus"}
 
 MAX_TEXT_CHARS = 200_000
 W_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
@@ -61,6 +62,7 @@ class Extracted:
 
 
 def kind_for(path: Path) -> str | None:
+    """Return a content kind, or None when only filesystem metadata is available."""
     ext = path.suffix.lower()
     if ext in TEXT_EXT:
         return "text"
@@ -76,13 +78,15 @@ def kind_for(path: Path) -> str | None:
         return "image"
     if ext in VIDEO_EXT:
         return "video"
+    if ext in AUDIO_EXT:
+        return "audio"
     return None
 
 
 def extract(path: Path) -> Extracted:
     kind = kind_for(path)
     if kind is None:
-        return Extracted(kind="skipped", warnings=["unsupported type"])
+        return _extract_other(path)
     if kind == "text":
         result = _extract_text(path)
     elif kind == "pdf":
@@ -95,9 +99,28 @@ def extract(path: Path) -> Extracted:
         result = _extract_xlsx(path)
     elif kind == "image":
         result = _extract_image(path)
-    else:
+    elif kind in {"video", "audio"}:
         result = _extract_video(path)
+        result.kind = kind
+    else:
+        result = _extract_other(path)
     return _apply_place(result, path.name)
+
+
+def _extract_other(path: Path) -> Extracted:
+    """Filesystem metadata card only — no content analysis."""
+    warnings = ["metadata only — content extraction not available for this type"]
+    captured_at = None
+    time_source = None
+    try:
+        st = path.stat()
+        from datetime import datetime, timezone
+
+        captured_at = datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).date().isoformat()
+        time_source = "filesystem"
+    except OSError as exc:
+        warnings.append(str(exc))
+    return Extracted(kind="other", captured_at=captured_at, time_source=time_source, warnings=warnings)
 
 
 def _apply_place(result: Extracted, name: str) -> Extracted:
@@ -643,10 +666,11 @@ def _extract_video(path: Path) -> Extracted:
     if captured is None:
         captured, source = _time_from_mtime(path)
 
+    media_kind = "audio" if path.suffix.lower() in AUDIO_EXT else "video"
     lines = [
         f"File: {path.name}",
-        "Type: video",
-        "Source: container metadata only (no frame reading, no speech).",
+        f"Type: {media_kind}",
+        "Source: container metadata only (no frame reading, no speech, no transcription).",
     ]
     if meta.get("duration") is not None:
         lines.append(f"Duration: {meta['duration']:.1f} seconds")

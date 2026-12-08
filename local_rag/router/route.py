@@ -25,9 +25,11 @@ DELETE_PATTERNS = (
 RENAME_MOVE_PATTERNS = (
     r"\b(rename|renaming|renamed)\b",
     r"\b(move|moving|moved)\b.{0,40}\b(file|files|folder|folders)\b",
-    r"\b(create|creating|make|making)\b.{0,40}\b(new file|folder|directory)\b",
+    r"\b(copy|copying|copied|duplicate|duplicating)\b.{0,40}\b(file|files|folder|folders)\b",
+    r"\b(create|creating|make|making|new)\b.{0,40}\b(folder|directory|directories)\b",
+    r"\b(arrange|arranging|organize|organising|organizing|sort|sorting|put away|tidy)\b.{0,40}\b(file|files|folder|folders)\b",
     r"\b(edit|editing|modify|modifying|overwrite)\b.{0,40}\b(file|files|document)\b",
-    r"\b(can you|could you|please)\b.{0,30}\b(rename|move)\b",
+    r"\b(can you|could you|please)\b.{0,40}\b(rename|move|copy|organize|organise|arrange|create)\b",
     r"\bchange (the )?names?\b",
     r"\b(same (name )?form|same naming|consistent names?|naming (scheme|pattern|convention))\b",
 )
@@ -111,9 +113,10 @@ def route(query: str, *, previous_intent: str | None = None) -> RouteResult:
             question=raw,
             filters=filters,
             message=(
-                "I can help rename or reorganize names, but only with your permission. "
-                "Shelf would change file names on this computer — originals stay local, "
-                "and you can turn this off anytime. Allow access to change file names?"
+                "I can help with that, but it needs Advanced access first. "
+                "Advanced access lets Shelf rename, move, copy, create folders, "
+                "and arrange files or folders when you ask — always on this computer, "
+                "and never by deleting anything. You can turn it off anytime in Add."
             ),
             use_retrieval=False,
             use_llm=False,
