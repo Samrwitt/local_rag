@@ -40,11 +40,15 @@ jobs:
 
       - name: Vendor ONNX MiniLM (offline search weights)
         run: |
+          python -m pip install -q -U pip
           python -m pip install -q huggingface_hub onnxruntime onnx tokenizers "transformers>=4.40"
-          python -m pip install -q --index-url https://download.pytorch.org/whl/cpu torch
+          # macOS Intel CPU index can pull ancient torch; need >=2.6 for current transformers.
+          python -m pip install -q "torch>=2.6"
           python - <<'PY'
           from pathlib import Path
           from huggingface_hub import snapshot_download
+          import torch
+          print("torch", torch.__version__)
           dest = Path("models/all-MiniLM-L6-v2")
           dest.mkdir(parents=True, exist_ok=True)
           snapshot_download(
