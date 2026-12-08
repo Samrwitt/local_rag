@@ -48,6 +48,17 @@ Strangers unzip → double-click `Shelf` or `Shelf.desktop`.
 Produces `dist\Shelf\` and `Desktop\Shelf-windows.zip`.
 Strangers unzip → double-click `Shelf.exe` or `Run-Shelf.bat`.
 
+### macOS (GitHub Actions or a Mac)
+
+```bash
+# On a Mac:
+./scripts/build_macos.sh
+# Or: Actions → “Build macOS Shelf” → Run workflow
+```
+
+Produces `Shelf-macos-arm64.zip` (Apple Silicon) and `Shelf-macos-intel.zip`.
+Strangers unzip → double-click `Run-Shelf.command`. Install Ollama once if prompted.
+
 ## Local AI (required for full answers)
 
 Shelf expects **Ollama** as the built-in answer engine (not optional in the product story).

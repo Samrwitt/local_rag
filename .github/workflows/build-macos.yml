@@ -1,0 +1,71 @@
+name: Build macOS Shelf
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "shelf-macos-*"
+
+jobs:
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            artifact: Shelf-macos-arm64
+          - os: macos-13
+            artifact: Shelf-macos-intel
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Ensure curated data folders exist
+        run: |
+          mkdir -p data/kb data/eval
+          test -f data/kb/curated_qa.json || echo '[]' > data/kb/curated_qa.json
+          test -f data/kb/synonyms.json || echo '{}' > data/kb/synonyms.json
+          test -f data/eval/sample_questions.json || echo '[]' > data/eval/sample_questions.json
+          ls -la data/kb data/eval
+
+      - name: Vendor ONNX MiniLM (offline search weights)
+        run: |
+          python -m pip install -q huggingface_hub onnxruntime onnx tokenizers "transformers>=4.40"
+          python -m pip install -q --index-url https://download.pytorch.org/whl/cpu torch
+          python - <<'PY'
+          from pathlib import Path
+          from huggingface_hub import snapshot_download
+          dest = Path("models/all-MiniLM-L6-v2")
+          dest.mkdir(parents=True, exist_ok=True)
+          snapshot_download(
+              "sentence-transformers/all-MiniLM-L6-v2",
+              local_dir=str(dest),
+              local_dir_use_symlinks=False,
+          )
+          assert (dest / "config.json").is_file(), "MiniLM vendor failed"
+          print("vendored", dest.resolve())
+          PY
+          python scripts/export_minilm_onnx.py
+          test -f models/all-MiniLM-L6-v2-onnx/model.onnx
+
+      - name: Build Shelf (macOS)
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: |
+          chmod +x scripts/build_macos.sh scripts/vendor_minilm_onnx.sh scripts/export_minilm_onnx.py
+          ./scripts/build_macos.sh "$RUNNER_TEMP/${{ matrix.artifact }}.zip"
+
+      - name: Upload ${{ matrix.artifact }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ runner.temp }}/${{ matrix.artifact }}.zip
+          if-no-files-found: error
+          retention-days: 14

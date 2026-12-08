@@ -1,17 +1,21 @@
 Shelf — how to open it
 
 ========================================
-ONE-CLICK APP (Shelf-linux.zip / Shelf-windows.zip)
+ONE-CLICK APP (Shelf-linux.zip / Shelf-windows.zip / Shelf-macos-*.zip)
 ========================================
 1. Unzip the folder.
 2. Linux: double-click “Shelf” or Run-Shelf.sh
    Windows: double-click Shelf.exe or Run-Shelf.bat
+   macOS: double-click Run-Shelf.command (Apple Silicon: arm64 zip; Intel: intel zip)
 3. A browser window opens with Shelf.
 4. Local AI is built into the product:
    - If Ollama is bundled or already installed, Shelf starts it and
      downloads the answer model once (needs internet the first time).
    - If you see “Install Ollama”, get it from https://ollama.com/download
      then open Settings → Set up / repair AI.
+5. macOS Gatekeeper (unsigned beta): if macOS blocks the app, right-click
+   Run-Shelf.command → Open, or in Terminal:
+     xattr -cr ~/Downloads/Shelf
 
 ========================================
 WINDOWS (source zip / Run-Shelf.bat)
@@ -55,7 +59,8 @@ If it fails: send data/shelf-launch.log
 ========================================
 FOR THE PERSON WHO BUILDS THE ZIP
 ========================================
-- Prefer ./scripts/build_linux.sh or scripts\build_windows.ps1
+- Prefer ./scripts/build_linux.sh, scripts\build_windows.ps1, or
+  GitHub Actions “Build macOS Shelf” / ./scripts/build_macos.sh on a Mac
 - For a sellable one-click build, copy the Ollama binary into vendor/ollama/
 - Always use the share/build scripts (never ship .env or data/index.sqlite)
 - Run scripts/vendor_minilm_onnx.sh so models/ ships offline ONNX search weights
