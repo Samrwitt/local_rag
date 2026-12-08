@@ -1,4 +1,4 @@
-"""Shared settings that must not import torch."""
+"""Shared settings that must not import heavy ML stacks."""
 
 from __future__ import annotations
 
@@ -48,14 +48,39 @@ SYNONYM_PATH = _data_file("kb", "synonyms.json")
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
 
 _DEFAULT_HF_ID = "sentence-transformers/all-MiniLM-L6-v2"
+BUNDLED_MINILM_ONNX = MODELS_DIR / "all-MiniLM-L6-v2-onnx"
 BUNDLED_MINILM = MODELS_DIR / "all-MiniLM-L6-v2"
 
 
+def _is_onnx_dir(path: Path) -> bool:
+    return path.is_dir() and (
+        (path / "model.int8.onnx").is_file() or (path / "model.onnx").is_file()
+    )
+
+
+def resolve_onnx_dir() -> Path | None:
+    """Return the ONNX MiniLM folder if present (env override, then bundled)."""
+    env = (os.environ.get("LOCAL_RAG_EMBED_MODEL") or "").strip()
+    if env:
+        p = Path(env)
+        if _is_onnx_dir(p):
+            return p
+    if _is_onnx_dir(BUNDLED_MINILM_ONNX):
+        return BUNDLED_MINILM_ONNX
+    # Allow exporting ONNX into the classic folder name.
+    if _is_onnx_dir(BUNDLED_MINILM):
+        return BUNDLED_MINILM
+    return None
+
+
 def resolve_embed_model() -> str:
-    """Prefer LOCAL_RAG_EMBED_MODEL, then bundled MiniLM folder, then HF id."""
+    """Prefer ONNX MiniLM, then env path, then legacy HF folder/id."""
     env = (os.environ.get("LOCAL_RAG_EMBED_MODEL") or "").strip()
     if env:
         return env
+    onnx = resolve_onnx_dir()
+    if onnx is not None:
+        return str(onnx)
     if (BUNDLED_MINILM / "config.json").is_file():
         return str(BUNDLED_MINILM)
     return _DEFAULT_HF_ID

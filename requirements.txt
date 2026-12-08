@@ -1,11 +1,10 @@
 # Runtime deps for source installs (Run-Shelf.sh / .bat).
-# Prefer models/all-MiniLM-L6-v2 (scripts/vendor_minilm.sh) so search is offline.
-# Falls back to the Hugging Face cache of sentence-transformers/all-MiniLM-L6-v2.
-# Do not pip-install a new model stack unless these imports fail.
+# Prefer models/all-MiniLM-L6-v2-onnx (scripts/vendor_minilm_onnx.sh) for offline search.
+# No torch required for search or the default beta path.
 fastapi>=0.110
 uvicorn>=0.27
 pillow>=10
 numpy>=1.26
 watchdog>=4.0
-torch
-transformers>=4.40
+onnxruntime>=1.17
+tokenizers>=0.15

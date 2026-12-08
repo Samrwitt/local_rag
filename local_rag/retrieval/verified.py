@@ -1586,6 +1586,7 @@ def retrieve_verified(
         sources = attach_explanations(resolved["resolved_question"], sources)
         sources = _diversify_by_file(sources, max(k + 3, k))
 
+    answer_intent = resolved.get("intent")
     if validation.ok and pool:
         best = pool[0]
         if fileish or best.get("source_type") == "document":
@@ -1596,13 +1597,14 @@ def retrieve_verified(
                 # Surface the document(s) used for the content answer first.
                 sources = _pick_content_hits(resolved["resolved_question"], sources or pool) or sources
                 sources = attach_explanations(resolved["resolved_question"], sources)
+                answer_intent = "file_content"
+                stages["file_content"] = True
             else:
                 answer = _template_file_answer(resolved["resolved_question"], sources, prepared.language)
-            remember_intent = (
-                "file_lookup"
-                if (best.get("intent") in conversation.KB_STICKY_BLOCKLIST or not best.get("intent"))
-                else best.get("intent")
-            )
+                answer_intent = "file_lookup"
+            remember_intent = answer_intent
+            if best.get("intent") and best.get("intent") not in conversation.KB_STICKY_BLOCKLIST and not content_q:
+                remember_intent = best.get("intent") or remember_intent
             if remember_intent in conversation.KB_STICKY_BLOCKLIST:
                 remember_intent = "file_lookup"
             conversation.remember(
@@ -1616,9 +1618,10 @@ def retrieve_verified(
             )
         else:
             answer = confidence.pick_answer_text(best, prepared.language)
+            answer_intent = best.get("intent") or resolved.get("intent")
             conversation.remember(
                 session,
-                intent=best.get("intent") or resolved.get("intent"),
+                intent=answer_intent,
                 category=best.get("category"),
                 entry_id=best.get("entry_id"),
                 language=prepared.language,
@@ -1654,7 +1657,7 @@ def retrieve_verified(
         "session_id": session.session_id,
         "chat_id": chat_id or session.session_id,
         "language": prepared.language,
-        "intent": resolved.get("intent"),
+        "intent": answer_intent,
         "trip_hints": trip_hints,
         "answer": answer,
         "abstained": validation.abstain or not validation.ok,

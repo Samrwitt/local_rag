@@ -1,84 +1,135 @@
-"""Embeddings from bundled MiniLM (models/) or the Hugging Face cache.
+"""ONNX MiniLM embeddings (onnxruntime) — no torch at runtime.
 
-sentence-transformers is not installed. The model weights are, and so are
-torch and transformers, so we mean-pool the last hidden state ourselves.
-That is the same pooling MiniLM was trained with.
+Prefers models/all-MiniLM-L6-v2-onnx (INT8 when present). Same mean-pool +
+L2-normalize vectors as the old torch path, so existing indexes stay valid.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import threading
 from pathlib import Path
 
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
-os.environ.setdefault("TRANSFORMERS_VERBOSITY", "error")
-os.environ.setdefault("TRANSFORMERS_NO_ADVISORY_WARNINGS", "1")
-os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
 
 import numpy as np
-import torch
-from transformers import AutoModel, AutoTokenizer
-from transformers.utils import logging as transformers_logging
 
-transformers_logging.set_verbosity_error()
-transformers_logging.disable_progress_bar()
-
-from local_rag.settings import MODEL_ID, resolve_embed_model
+from local_rag.settings import MODEL_ID, resolve_embed_model, resolve_onnx_dir
 
 _lock = threading.Lock()
 _tokenizer = None
-_model = None
+_session = None
+_input_ids_name = "input_ids"
+_attention_name = "attention_mask"
+_max_length = 256
 
 
-def _model_source() -> str:
-    """Filesystem path or HF id; prefer a fresh resolve so vendor/ mid-run works."""
-    source = resolve_embed_model()
-    path = Path(source)
-    if path.is_dir() and (path / "config.json").is_file():
-        return str(path)
-    return source
+def _pick_onnx(folder: Path) -> Path:
+    meta = folder / "onnx_meta.json"
+    preferred = None
+    if meta.is_file():
+        try:
+            preferred = json.loads(meta.read_text(encoding="utf-8")).get("onnx")
+        except Exception:
+            preferred = None
+    for name in (preferred, "model.int8.onnx", "model.onnx"):
+        if not name:
+            continue
+        path = folder / name
+        if path.is_file():
+            return path
+    raise FileNotFoundError(f"No ONNX model in {folder}")
+
+
+def _session_options():
+    import onnxruntime as ort
+
+    opts = ort.SessionOptions()
+    opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+    # Keep CPU busy without oversubscribing tiny laptops.
+    cpus = os.cpu_count() or 4
+    opts.intra_op_num_threads = max(1, min(4, cpus))
+    opts.inter_op_num_threads = 1
+    return opts
 
 
 def _load():
-    global _tokenizer, _model
-    if _model is not None:
-        return _tokenizer, _model
+    global _tokenizer, _session, _input_ids_name, _attention_name, _max_length
+    if _session is not None:
+        return _tokenizer, _session
     with _lock:
-        if _model is None:
-            source = _model_source()
-            # Bundled folder → offline; HF id → still local_files_only (cache).
-            tokenizer = AutoTokenizer.from_pretrained(source, local_files_only=True)
-            model = AutoModel.from_pretrained(source, local_files_only=True)
-            model.to("cpu")
-            model.eval()
-            _tokenizer = tokenizer
-            _model = model
-    return _tokenizer, _model
+        if _session is not None:
+            return _tokenizer, _session
+
+        import onnxruntime as ort
+        from tokenizers import Tokenizer
+
+        folder = resolve_onnx_dir()
+        if folder is None:
+            # Allow LOCAL_RAG_EMBED_MODEL pointing at an ONNX folder.
+            source = Path(resolve_embed_model())
+            if source.is_dir() and (
+                (source / "model.int8.onnx").is_file() or (source / "model.onnx").is_file()
+            ):
+                folder = source
+            else:
+                raise FileNotFoundError(
+                    "ONNX MiniLM missing. Run: python scripts/export_minilm_onnx.py "
+                    "(or scripts/vendor_minilm_onnx.sh)"
+                )
+
+        tok_path = folder / "tokenizer.json"
+        if not tok_path.is_file():
+            raise FileNotFoundError(f"tokenizer.json missing in {folder}")
+        tokenizer = Tokenizer.from_file(str(tok_path))
+        tokenizer.enable_padding(pad_id=0, pad_token="[PAD]")
+        tokenizer.enable_truncation(max_length=_max_length)
+
+        onnx_path = _pick_onnx(folder)
+        session = ort.InferenceSession(
+            str(onnx_path),
+            sess_options=_session_options(),
+            providers=["CPUExecutionProvider"],
+        )
+        inputs = {i.name for i in session.get_inputs()}
+        _input_ids_name = "input_ids" if "input_ids" in inputs else next(iter(inputs))
+        _attention_name = (
+            "attention_mask" if "attention_mask" in inputs else "attention_mask"
+        )
+
+        _tokenizer = tokenizer
+        _session = session
+    return _tokenizer, _session
 
 
-def embed_texts(texts: list[str], batch_size: int = 8) -> np.ndarray:
+def _encode_batch(texts: list[str]) -> tuple[np.ndarray, np.ndarray]:
+    tokenizer, _ = _load()
+    encoded = tokenizer.encode_batch(texts)
+    max_len = max(len(e.ids) for e in encoded) if encoded else 0
+    max_len = max(max_len, 1)
+    ids = np.zeros((len(encoded), max_len), dtype=np.int64)
+    mask = np.zeros((len(encoded), max_len), dtype=np.int64)
+    for i, e in enumerate(encoded):
+        n = len(e.ids)
+        ids[i, :n] = e.ids
+        mask[i, :n] = e.attention_mask
+    return ids, mask
+
+
+def embed_texts(texts: list[str], batch_size: int = 32) -> np.ndarray:
     if not texts:
         return np.zeros((0, 384), dtype=np.float32)
-    tokenizer, model = _load()
+    _, session = _load()
     vectors = []
     for start in range(0, len(texts), batch_size):
         batch = texts[start : start + batch_size]
-        tokens = tokenizer(
-            batch,
-            padding=True,
-            truncation=True,
-            max_length=256,
-            return_tensors="pt",
-        )
-        with torch.no_grad():
-            output = model(**tokens)
-        mask = tokens["attention_mask"].unsqueeze(-1).float()
-        summed = (output.last_hidden_state * mask).sum(dim=1)
-        counts = mask.sum(dim=1).clamp(min=1e-9)
-        pooled = summed / counts
-        pooled = torch.nn.functional.normalize(pooled, p=2, dim=1)
-        vectors.append(pooled.cpu().numpy().astype(np.float32))
+        ids, mask = _encode_batch(batch)
+        out = session.run(
+            None,
+            {_input_ids_name: ids, _attention_name: mask},
+        )[0]
+        vectors.append(np.asarray(out, dtype=np.float32))
     return np.concatenate(vectors, axis=0)
 
 
@@ -87,6 +138,10 @@ def embed_query(text: str) -> np.ndarray:
 
 
 def warm() -> None:
-    """Load the MiniLM weights once so the first user query is not cold."""
+    """Load ONNX + tokenizer once so the first user query is not cold."""
     _load()
     embed_texts(["warm-up"])
+
+
+# Re-export for callers that inspect the active id.
+__all__ = ["embed_texts", "embed_query", "warm", "MODEL_ID"]

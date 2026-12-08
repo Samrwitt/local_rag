@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 from pathlib import Path
@@ -155,11 +156,10 @@ def _warm_models() -> None:
         try:
             from local_rag.embedder import warm
             from local_rag.vector_index import get_index
-            from local_rag.vision import clip_text_embedding
 
+            # ONNX MiniLM only — do not warm CLIP (optional, pulls torch).
             warm()
             get_index()
-            clip_text_embedding("warm-up photo query")
         except Exception:
             pass
         # Built-in local AI (Ollama + default model) — core product path.
@@ -828,6 +828,40 @@ def _apply_source_filters(hits: list[dict], body: QueryRequest) -> list[dict]:
     return out
 
 
+def _should_polish_with_llm(result: dict, question: str) -> bool:
+    """Use Ollama/Gemini only for deep document questions — not overview/metadata."""
+    intent = (result.get("intent") or "").strip()
+    stages = result.get("stages") or {}
+    skip_intents = {
+        "greeting",
+        "chat_overview",
+        "file_metadata",
+        "file_rename",
+        "file_action_guided",
+        "needs_file_access",
+    }
+    if intent in skip_intents:
+        return False
+    if stages.get("chat_overview") or stages.get("file_metadata") or stages.get("greeting"):
+        return False
+    if stages.get("photo_heavy_fallback") or stages.get("content_to_overview"):
+        return False
+    if intent == "file_content" or stages.get("file_content"):
+        return True
+    from local_rag.retrieval.verified import _wants_file_content
+
+    q = result.get("resolved_question") or question or ""
+    if _wants_file_content(q):
+        return True
+    # Explicit summarize / key-points asks on documents.
+    if re.search(
+        r"\b(summarize|summary|summarise|key points?|main topics?|explain (this|the) (doc|document|note|file|pdf))\b",
+        (q or "").lower(),
+    ):
+        return True
+    return False
+
+
 @app.post("/api/query")
 def query(body: QueryRequest):
     question = body.question.strip()
@@ -860,18 +894,21 @@ def query(body: QueryRequest):
     )
     if mode in {"auto", "default", ""}:
         mode = "ollama"
-    # Product path: always try built-in local AI when mode is ollama.
+    polish = _should_polish_with_llm(result, question)
+    # Keep AI runtime warm in the background, but don't block overview/metadata on it.
     ai = get_ai_status()
-    if mode == "ollama" and not (ai.get("reachable") and ai.get("model_ready")):
-        # Kick setup if needed; still answer with extractive until ready.
+    if mode == "ollama" and polish and not (ai.get("reachable") and ai.get("model_ready")):
         if ai.get("phase") in {"idle", "needs_install", "error"}:
             ensure_runtime_async(
                 model=ollama_model,
                 base_url=ollama_url,
                 pull_if_missing=True,
             )
+    effective_mode = mode
+    if mode in {"ollama", "llm", "gemini", "ai"} and not polish:
+        effective_mode = "local"
     payload = {
-        "mode": mode,
+        "mode": effective_mode,
         "question": question,
         "resolved_question": result.get("resolved_question"),
         "session_id": result.get("session_id"),
@@ -888,13 +925,18 @@ def query(body: QueryRequest):
         "stages": result.get("stages"),
         "sources": hits if not result.get("rename_plan") else (result.get("sources") or hits),
         "llm_used": False,
+        "llm_skipped": None if polish else "overview_or_metadata",
         "answer": result.get("answer"),
         "llm_error": None,
         "preview": local_preview(question, hits, result=result),
         "permissions": load_permissions(),
     }
 
-    if mode not in {"local", "verified"} and not (result.get("abstained") or not hits):
+    if (
+        polish
+        and mode not in {"local", "verified"}
+        and not (result.get("abstained") or not hits)
+    ):
         if mode in {"ollama", "llm"}:
             request_body = llm_request_body(question, hits, ollama_model)
             try:

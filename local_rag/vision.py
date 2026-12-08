@@ -1,7 +1,12 @@
-"""Image helpers: stronger OCR preprocess + optional CLIP scene tags."""
+"""Image helpers: stronger OCR preprocess + optional CLIP scene tags.
+
+CLIP is opt-in (SHELF_ENABLE_CLIP=1) and needs torch — off by default so the
+beta build stays light and fast. OCR + EXIF still power photo answers.
+"""
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import tempfile
@@ -13,8 +18,18 @@ from PIL import Image, ImageOps
 _lock = threading.Lock()
 _clip_model = None
 _clip_processor = None
+_clip_disabled_logged = False
 
 CLIP_MODEL_ID = "openai/clip-vit-base-patch32"
+
+
+def clip_enabled() -> bool:
+    return os.environ.get("SHELF_ENABLE_CLIP", "0").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
 
 # Zero-shot labels that help trip / personal-file search when OCR is empty.
 SCENE_LABELS = [
@@ -49,13 +64,20 @@ SCENE_TO_HINT = {
 
 
 def _load_clip():
-    global _clip_model, _clip_processor
+    global _clip_model, _clip_processor, _clip_disabled_logged
+    if not clip_enabled():
+        return None, None
     if _clip_model is not None:
         return _clip_model, _clip_processor
     with _lock:
         if _clip_model is None:
-            import torch
-            from transformers import CLIPModel, CLIPProcessor
+            try:
+                import torch
+                from transformers import CLIPModel, CLIPProcessor
+            except ImportError:
+                if not _clip_disabled_logged:
+                    _clip_disabled_logged = True
+                return None, None
 
             processor = CLIPProcessor.from_pretrained(CLIP_MODEL_ID, local_files_only=True)
             model = CLIPModel.from_pretrained(CLIP_MODEL_ID, local_files_only=True)
@@ -153,11 +175,13 @@ def run_ocr(path: Path, *, languages: str | None = None) -> tuple[str, str | Non
 
 
 def clip_scene_tags(path: Path, *, top_k: int = 3, min_prob: float = 0.18) -> list[tuple[str, float]]:
-    """Return short scene hints from CLIP zero-shot (CPU, local weights)."""
+    """Return short scene hints from CLIP zero-shot (opt-in; needs torch)."""
     try:
         import torch
 
         model, processor = _load_clip()
+        if model is None or processor is None:
+            return []
         image = Image.open(path).convert("RGB")
         image = ImageOps.exif_transpose(image)
         inputs = processor(
@@ -197,12 +221,14 @@ def scene_text_block(tags: list[tuple[str, float]]) -> str:
 
 
 def clip_image_embedding(path: Path):
-    """L2-normalized CLIP image vector for visual similarity search."""
+    """L2-normalized CLIP image vector (opt-in; needs torch)."""
     try:
         import numpy as np
         import torch
 
         model, processor = _load_clip()
+        if model is None or processor is None:
+            return None
         image = Image.open(path).convert("RGB")
         image = ImageOps.exif_transpose(image)
         inputs = processor(images=image, return_tensors="pt")
@@ -218,12 +244,14 @@ def clip_image_embedding(path: Path):
 
 
 def clip_text_embedding(text: str):
-    """L2-normalized CLIP text vector for photo queries."""
+    """L2-normalized CLIP text vector (opt-in; needs torch)."""
     try:
         import numpy as np
         import torch
 
         model, processor = _load_clip()
+        if model is None or processor is None:
+            return None
         inputs = processor(text=[text], return_tensors="pt", padding=True, truncation=True)
         with torch.no_grad():
             text_out = model.text_model(
