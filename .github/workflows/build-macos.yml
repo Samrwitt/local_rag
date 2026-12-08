@@ -12,9 +12,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-14
+          # Standard free macOS runners are Apple Silicon (arm64).
+          - os: macos-latest
             artifact: Shelf-macos-arm64
-          - os: macos-13
+          # Intel (x64) label — skip/fails on orgs without that runner image.
+          - os: macos-15-intel
             artifact: Shelf-macos-intel
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
@@ -34,6 +36,7 @@ jobs:
           test -f data/kb/synonyms.json || echo '{}' > data/kb/synonyms.json
           test -f data/eval/sample_questions.json || echo '[]' > data/eval/sample_questions.json
           ls -la data/kb data/eval
+          uname -m
 
       - name: Vendor ONNX MiniLM (offline search weights)
         run: |

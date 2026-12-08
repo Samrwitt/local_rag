@@ -6,7 +6,8 @@ ONE-CLICK APP (Shelf-linux.zip / Shelf-windows.zip / Shelf-macos-*.zip)
 1. Unzip the folder.
 2. Linux: double-click “Shelf” or Run-Shelf.sh
    Windows: double-click Shelf.exe or Run-Shelf.bat
-   macOS: double-click Run-Shelf.command (Apple Silicon: arm64 zip; Intel: intel zip)
+   macOS: double-click Run-Shelf.command
+     (Apple Silicon → Shelf-macos-arm64.zip; Intel → Shelf-macos-intel.zip if built)
 3. A browser window opens with Shelf.
 4. Local AI is built into the product:
    - If Ollama is bundled or already installed, Shelf starts it and
