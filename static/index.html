@@ -612,6 +612,21 @@
       color: var(--mute);
       font-size: 0.82rem;
     }
+    .settings-advanced {
+      margin: 4px 0 14px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 8px 12px;
+      background: color-mix(in srgb, var(--ink) 2%, var(--surface));
+    }
+    .settings-advanced summary {
+      cursor: pointer;
+      color: var(--mute);
+      font-size: 0.88rem;
+      font-weight: 500;
+      padding: 4px 0 8px;
+    }
+    .settings-advanced[open] summary { margin-bottom: 6px; }
     .search-row {
       display: flex;
       gap: 8px;
@@ -1221,24 +1236,38 @@
   <div class="modal-backdrop" id="settings-modal" hidden role="dialog" aria-modal="true" aria-labelledby="settings-title">
     <div class="modal">
       <h2 id="settings-title">Settings</h2>
-      <p class="lead">Answers work offline by default. Add your own Gemini key to polish answers when you want — Shelf never ships someone else’s key.</p>
-      <label class="field">Answer mode
-        <select id="settings-mode">
-          <option value="auto">Auto (Gemini when a key is set)</option>
-          <option value="local">Local only</option>
-          <option value="gemini">Always try Gemini</option>
-        </select>
+      <p class="lead">Shelf answers with built-in local AI on this computer. First launch may download the model once.</p>
+      <p class="hint" id="settings-ai-banner">Checking local AI…</p>
+      <label class="field">AI model
+        <input id="settings-ollama-model" type="text" placeholder="qwen2.5:3b" />
       </label>
-      <label class="field">Gemini API key
-        <input id="settings-gemini-key" type="password" autocomplete="off" placeholder="Paste key from Google AI Studio" />
-      </label>
-      <p class="hint" id="settings-key-status">No key saved on this computer yet.</p>
-      <label class="field">Gemini model (optional)
-        <input id="settings-gemini-model" type="text" placeholder="gemini-3.8-flash" />
-      </label>
+      <p class="hint" id="settings-ollama-status">Checking for Ollama…</p>
+      <div class="actions" style="margin-bottom:12px">
+        <button class="btn primary" type="button" id="settings-ai-setup">Set up / repair AI</button>
+      </div>
+      <details class="settings-advanced" id="settings-advanced">
+        <summary>Advanced</summary>
+        <label class="field">Answer engine
+          <select id="settings-mode">
+            <option value="ollama">Local AI (recommended)</option>
+            <option value="local">Search snippets only</option>
+            <option value="gemini">Cloud Gemini</option>
+          </select>
+        </label>
+        <label class="field">Ollama base URL
+          <input id="settings-ollama-url" type="text" placeholder="http://127.0.0.1:11434/v1" />
+        </label>
+        <label class="field">Gemini API key
+          <input id="settings-gemini-key" type="password" autocomplete="off" placeholder="Paste key from Google AI Studio" />
+        </label>
+        <p class="hint" id="settings-key-status">Cloud Gemini is not required for Shelf.</p>
+        <label class="field">Gemini model
+          <input id="settings-gemini-model" type="text" placeholder="gemini-3.8-flash" />
+        </label>
+      </details>
       <div class="actions">
         <button class="btn primary" type="button" id="settings-save">Save</button>
-        <button class="btn" type="button" id="settings-clear-key">Clear key</button>
+        <button class="btn" type="button" id="settings-clear-key">Clear Gemini key</button>
         <button class="btn" type="button" id="settings-cancel">Close</button>
       </div>
     </div>
@@ -1312,10 +1341,16 @@
       chats: [],
       chatFiles: [],
       renamePlan: [],
-      answerMode: localStorage.getItem("shelf-answer-mode") || "auto",
+      answerMode: localStorage.getItem("shelf-answer-mode") || "ollama",
       geminiKeySet: false,
       geminiKeyHint: "",
       geminiModel: "",
+      ollamaReachable: false,
+      ollamaModel: "qwen2.5:3b",
+      ollamaBaseUrl: "http://127.0.0.1:11434/v1",
+      aiPhase: "idle",
+      aiMessage: "",
+      aiModelReady: false,
     };
 
     function ensureSession(id) {
@@ -1832,25 +1867,69 @@
       input.onblur = () => finish(true);
     }
 
-    function applySettingsFromInfo(info) {
-      const prefs = (info && info.settings) || {};
-      if (prefs.answer_mode) {
-        state.answerMode = prefs.answer_mode;
-        localStorage.setItem("shelf-answer-mode", prefs.answer_mode);
+    function applyAiBanner(ai) {
+      const banner = document.querySelector("#settings-ai-banner");
+      const readyLabel = document.querySelector("#ready-label");
+      if (!ai) return;
+      state.aiPhase = ai.phase || state.aiPhase;
+      state.aiMessage = ai.message || "";
+      state.aiModelReady = !!ai.model_ready;
+      state.ollamaReachable = !!ai.reachable || state.ollamaReachable;
+      let text = ai.message || "";
+      if (ai.phase === "ready" && ai.model_ready) text = `Local AI ready (${ai.model || state.ollamaModel})`;
+      else if (ai.phase === "pulling") text = ai.message || "Downloading AI model (first time)…";
+      else if (ai.phase === "starting") text = ai.message || "Starting local AI…";
+      else if (ai.phase === "needs_install") text = "Install Ollama once: https://ollama.com/download — then click Set up / repair AI";
+      else if (ai.phase === "error") text = ai.message || "Local AI needs attention — open Settings";
+      if (banner) banner.textContent = text;
+      if (readyLabel && state.view === "search") {
+        if (ai.phase === "ready" && state.indexedCount) {
+          /* keep file count from selectChat */
+        } else if (ai.phase === "pulling" || ai.phase === "starting") {
+          readyLabel.textContent = "Setting up local AI…";
+        } else if (ai.phase === "needs_install") {
+          readyLabel.textContent = "Install Ollama to unlock full answers";
+        }
       }
-      state.geminiKeySet = !!prefs.gemini_key_set || !!info.gemini_configured;
+    }
+
+    function applySettingsFromInfo(info) {
+      const prefs = (info && info.settings) || info || {};
+      let mode = prefs.answer_mode || state.answerMode || "ollama";
+      if (mode === "llm" || mode === "auto") mode = "ollama";
+      state.answerMode = mode;
+      localStorage.setItem("shelf-answer-mode", state.answerMode);
+      state.geminiKeySet = !!prefs.gemini_key_set || !!(info && info.gemini_configured);
       state.geminiKeyHint = prefs.gemini_key_hint || "";
-      state.geminiModel = prefs.gemini_model || info.gemini_model || "";
+      state.geminiModel = prefs.gemini_model || (info && info.gemini_model) || "";
+      state.ollamaReachable = !!prefs.ollama_reachable;
+      state.ollamaModel = prefs.ollama_model || prefs.ollama_suggested_model || state.ollamaModel || "qwen2.5:3b";
+      state.ollamaBaseUrl = prefs.ollama_base_url || state.ollamaBaseUrl || "http://127.0.0.1:11434/v1";
+      if (prefs.ai) applyAiBanner(prefs.ai);
+      const ollamaStatus = document.querySelector("#settings-ollama-status");
+      if (ollamaStatus) {
+        if (state.aiModelReady) {
+          ollamaStatus.textContent = `AI model ready: ${state.ollamaModel}`;
+        } else if (state.ollamaReachable) {
+          ollamaStatus.textContent = "Ollama is running — model still downloading or missing.";
+        } else {
+          ollamaStatus.textContent = "Ollama not detected. Install from ollama.com, then Set up / repair AI.";
+        }
+      }
       const status = document.querySelector("#settings-key-status");
       if (status) {
         status.textContent = state.geminiKeySet
-          ? `Key saved on this computer${state.geminiKeyHint ? " (" + state.geminiKeyHint + ")" : ""}. Local answers still work offline.`
-          : "No key saved on this computer yet. Search works without one.";
+          ? `Gemini key saved${state.geminiKeyHint ? " (" + state.geminiKeyHint + ")" : ""}. Local AI is still the product default.`
+          : "Cloud Gemini is not required.";
       }
       const modeEl = document.querySelector("#settings-mode");
-      if (modeEl) modeEl.value = state.answerMode || "auto";
-      const modelEl = document.querySelector("#settings-gemini-model");
-      if (modelEl && !modelEl.value) modelEl.value = state.geminiModel || "";
+      if (modeEl) modeEl.value = state.answerMode || "ollama";
+      const ollamaModelEl = document.querySelector("#settings-ollama-model");
+      if (ollamaModelEl) ollamaModelEl.value = state.ollamaModel || "qwen2.5:3b";
+      const ollamaUrlEl = document.querySelector("#settings-ollama-url");
+      if (ollamaUrlEl) ollamaUrlEl.value = state.ollamaBaseUrl || "http://127.0.0.1:11434/v1";
+      const geminiModelEl = document.querySelector("#settings-gemini-model");
+      if (geminiModelEl && !geminiModelEl.value) geminiModelEl.value = state.geminiModel || "";
       const keyEl = document.querySelector("#settings-gemini-key");
       if (keyEl) keyEl.placeholder = state.geminiKeySet ? "•••• saved — paste to replace" : "Paste key from Google AI Studio";
     }
@@ -1858,13 +1937,20 @@
     function openSettingsModal() {
       const modal = document.querySelector("#settings-modal");
       if (!modal) return;
-      const modeEl = document.querySelector("#settings-mode");
-      if (modeEl) modeEl.value = state.answerMode || "auto";
-      const modelEl = document.querySelector("#settings-gemini-model");
-      if (modelEl) modelEl.value = state.geminiModel || "";
+      applySettingsFromInfo({
+        answer_mode: state.answerMode,
+        gemini_key_set: state.geminiKeySet,
+        gemini_key_hint: state.geminiKeyHint,
+        gemini_model: state.geminiModel,
+        ollama_reachable: state.ollamaReachable,
+        ollama_model: state.ollamaModel,
+        ollama_base_url: state.ollamaBaseUrl,
+        ai: { phase: state.aiPhase, message: state.aiMessage, model_ready: state.aiModelReady, reachable: state.ollamaReachable, model: state.ollamaModel },
+      });
       const keyEl = document.querySelector("#settings-gemini-key");
       if (keyEl) keyEl.value = "";
       modal.hidden = false;
+      refreshAiStatus();
     }
 
     function closeSettingsModal() {
@@ -1872,11 +1958,41 @@
       if (modal) modal.hidden = true;
     }
 
+    async function refreshAiStatus() {
+      try {
+        const res = await fetch("/api/ai/status");
+        const data = await res.json();
+        applySettingsFromInfo(data);
+      } catch (_) { /* ignore */ }
+    }
+
+    async function setupAiFromModal() {
+      toast("Setting up local AI…");
+      await fetch("/api/ai/setup", { method: "POST" }).catch(() => ({}));
+      let n = 0;
+      const tick = setInterval(async () => {
+        n += 1;
+        await refreshAiStatus();
+        if (state.aiModelReady || state.aiPhase === "needs_install" || state.aiPhase === "error" || n > 90) {
+          clearInterval(tick);
+          if (state.aiModelReady) toast("Local AI ready");
+          else if (state.aiPhase === "needs_install") toast("Install Ollama, then try again");
+        }
+      }, 2000);
+    }
+
     async function saveSettingsFromModal({ clearKey = false } = {}) {
-      const mode = (document.querySelector("#settings-mode") || {}).value || "auto";
-      const model = ((document.querySelector("#settings-gemini-model") || {}).value || "").trim();
+      const mode = (document.querySelector("#settings-mode") || {}).value || "ollama";
+      const ollamaModel = ((document.querySelector("#settings-ollama-model") || {}).value || "").trim();
+      const ollamaUrl = ((document.querySelector("#settings-ollama-url") || {}).value || "").trim();
+      const geminiModel = ((document.querySelector("#settings-gemini-model") || {}).value || "").trim();
       const keyInput = document.querySelector("#settings-gemini-key");
-      const body = { answer_mode: mode, gemini_model: model };
+      const body = {
+        answer_mode: mode,
+        ollama_model: ollamaModel || "qwen2.5:3b",
+        ollama_base_url: ollamaUrl || "http://127.0.0.1:11434/v1",
+        gemini_model: geminiModel,
+      };
       if (clearKey) body.clear_gemini_key = true;
       else if (keyInput && keyInput.value.trim()) body.gemini_api_key = keyInput.value.trim();
       const res = await fetch("/api/settings", {
@@ -1889,11 +2005,12 @@
         toast(data.detail || "Could not save settings");
         return;
       }
-      applySettingsFromInfo({ settings: data, gemini_configured: data.gemini_key_set });
+      applySettingsFromInfo(data);
+      await fetch("/api/ai/setup", { method: "POST" }).catch(() => ({}));
       if (data.gemini_check && data.gemini_check.ok === false) {
         toast("Saved, but Gemini check failed");
       } else {
-        toast(clearKey ? "Key cleared" : "Settings saved");
+        toast(clearKey ? "Gemini key cleared" : "Settings saved");
       }
       if (keyInput) keyInput.value = "";
       closeSettingsModal();
@@ -2103,7 +2220,7 @@
       els.sources.innerHTML = "";
       const body = {
         question,
-        mode: state.answerMode || "auto",
+        mode: state.answerMode || "ollama",
         chat_id: state.chatId,
         session_id: ensureSession(),
         kind: document.querySelector("#kind-filter").value || "any",
@@ -2115,9 +2232,12 @@
         date_to: document.querySelector("#date-to").value || null,
         size_min: mbToBytes(document.querySelector("#size-min").value),
         size_max: mbToBytes(document.querySelector("#size-max").value),
+        llm_base_url: state.ollamaBaseUrl || undefined,
+        llm_model: state.ollamaModel || undefined,
       };
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 45000);
+      const askTimeoutMs = (state.answerMode === "ollama" || state.answerMode === "gemini") ? 120000 : 45000;
+      const timer = setTimeout(() => controller.abort(), askTimeoutMs);
       try {
         const res = await fetch("/api/query", {
           method: "POST",
@@ -2575,9 +2695,14 @@
     document.querySelector("#settings-cancel").onclick = () => closeSettingsModal();
     document.querySelector("#settings-save").onclick = () => saveSettingsFromModal();
     document.querySelector("#settings-clear-key").onclick = () => saveSettingsFromModal({ clearKey: true });
+    document.querySelector("#settings-ai-setup").onclick = () => setupAiFromModal();
     document.querySelector("#settings-modal").addEventListener("click", (event) => {
       if (event.target === event.currentTarget) closeSettingsModal();
     });
+    setInterval(() => {
+      if (state.aiModelReady && state.aiPhase === "ready") return;
+      refreshAiStatus();
+    }, 4000);
     document.querySelector("#theme-toggle").onclick = () => {
       const current = document.documentElement.getAttribute("data-theme") || "light";
       applyTheme(current === "dark" ? "light" : "dark");

@@ -19,5 +19,9 @@ models/**/*.bin
 models/**/*.onnx
 models/**/*.pt
 models/**/*.h5
+# Bundled Ollama binary (keep vendor/ollama/README.md)
+vendor/ollama/ollama
+vendor/ollama/ollama.exe
+vendor/ollama/**/*.dll
 # User Gemini key / prefs (also live under ~/.config/shelf/)
 .shelf-user/

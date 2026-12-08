@@ -84,6 +84,25 @@ def main() -> int:
     url = f"http://{host}:{port}/"
     frozen = getattr(sys, "frozen", False)
 
+    # Local AI is a core product path — start ensure as early as possible.
+    try:
+        from local_rag.ollama import DEFAULT_MODEL, ensure_runtime_async, find_ollama_binary
+        from local_rag.user_settings import get_settings
+
+        prefs = get_settings()
+        binary = find_ollama_binary()
+        if binary:
+            print(f"Local AI: using Ollama at {binary}")
+        else:
+            print("Local AI: Ollama not found yet — install from https://ollama.com/download")
+        ensure_runtime_async(
+            model=prefs.get("ollama_model") or DEFAULT_MODEL,
+            base_url=prefs.get("ollama_base_url"),
+            pull_if_missing=True,
+        )
+    except Exception as exc:  # noqa: BLE001
+        print(f"Local AI setup note: {exc}")
+
     own_server = False
     proc = None
     server = None

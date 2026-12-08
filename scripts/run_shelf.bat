@@ -107,6 +107,18 @@ if exist "%ROOT%\models\all-MiniLM-L6-v2\config.json" (
   echo [%DATE% %TIME%] MiniLM missing>> "%LOG%"
 )
 
+where ollama >nul 2>&1
+if %ERRORLEVEL%==0 (
+  echo Local AI ^(Ollama^) found — Shelf will ensure the model on launch.
+  echo [%DATE% %TIME%] Ollama on PATH>> "%LOG%"
+) else if exist "%ROOT%\vendor\ollama\ollama.exe" (
+  echo Bundled Ollama found.
+  echo [%DATE% %TIME%] Bundled Ollama>> "%LOG%"
+) else (
+  echo Local AI: install Ollama from https://ollama.com/download ^(required for full answers^).
+  echo [%DATE% %TIME%] Ollama missing>> "%LOG%"
+)
+
 if not exist "%ROOT%\.env" if exist "%ROOT%\.env.example" (
   copy /Y "%ROOT%\.env.example" "%ROOT%\.env" >nul
   echo Created .env — optional Gemini key via Settings in the app, or GEMINI_API_KEY here.

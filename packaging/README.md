@@ -48,11 +48,14 @@ Strangers unzip → double-click `Shelf` or `Shelf.desktop`.
 Produces `dist\Shelf\` and `Desktop\Shelf-windows.zip`.
 Strangers unzip → double-click `Shelf.exe` or `Run-Shelf.bat`.
 
-## Gemini for strangers
+## Local AI (required for full answers)
 
-- Local answers always work.
-- In the app: **Settings** → paste **their** Gemini key (stored under `~/.config/shelf/` or `%APPDATA%\Shelf`, never in the zip).
-- Developers can still use `.env` / `GEMINI_API_KEY`.
+Shelf expects **Ollama** as the built-in answer engine (not optional in the product story).
+
+1. Put the Ollama binary in `vendor/ollama/` (`ollama` / `ollama.exe`) for one-click builds, **or** tell clients to install from https://ollama.com/download once.
+2. On launch Shelf starts Ollama if needed and pulls `qwen2.5:3b` the first time.
+3. Settings → **Set up / repair AI** re-runs that flow.
+4. Cloud Gemini stays under Advanced only — not the default pitch.
 
 ## Release check
 

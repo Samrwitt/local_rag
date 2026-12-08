@@ -86,6 +86,12 @@ bootstrap() {
     log "Bundled MiniLM found — search can run offline after packages install."
   fi
 
+  if command -v ollama >/dev/null 2>&1 || [[ -x "$ROOT/vendor/ollama/ollama" ]]; then
+    log "Local AI (Ollama) found — Shelf will start it and ensure the model on launch."
+  else
+    log "Local AI: install Ollama from https://ollama.com/download (required for full answers)."
+  fi
+
   echo "$py"
 }
 

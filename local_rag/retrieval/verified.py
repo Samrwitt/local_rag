@@ -763,8 +763,30 @@ def _is_metadata_card(text: str) -> bool:
     return t.startswith("File:") or t.startswith("Interpreted metadata")
 
 
+def _body_text(hit: dict) -> str:
+    """Readable body from a hit — includes OCR / scene tags on photos."""
+    text = (hit.get("text") or hit.get("answer_en") or hit.get("preview") or "").strip()
+    if not text or _is_metadata_card(text):
+        return ""
+    return text
+
+
+def _has_usable_body(hit: dict) -> bool:
+    text = _body_text(hit)
+    if not text:
+        return False
+    kind = (hit.get("kind") or "").lower()
+    if kind in {"video", "audio"}:
+        return False
+    # Photos count when OCR or scene tags left real words.
+    words = re.findall(r"[A-Za-z\u1200-\u137F]{3,}", text)
+    if kind == "image":
+        return len(words) >= 4 or bool(_scene_tags_from_preview(text))
+    return len(text) >= 40 or len(words) >= 8
+
+
 def _pick_content_hits(question: str, hits: list[dict]) -> list[dict]:
-    """Prefer document chunks with real body text for content questions."""
+    """Prefer chunks with real body/OCR text for content questions."""
     q_terms = {
         t
         for t in re.findall(r"[a-z0-9]{3,}", (question or "").lower())
@@ -773,13 +795,11 @@ def _pick_content_hits(question: str, hits: list[dict]) -> list[dict]:
     docs = []
     for idx, hit in enumerate(hits):
         kind = (hit.get("kind") or "").lower()
-        text = (hit.get("text") or hit.get("answer_en") or "").strip()
-        if kind in {"image", "video", "audio"}:
+        if kind in {"video", "audio"}:
             continue
-        if _is_metadata_card(text):
+        if not _has_usable_body(hit):
             continue
-        if len(text) < 40:
-            continue
+        text = _body_text(hit)
         name = (hit.get("name") or Path(hit.get("path") or "").name).lower()
         name_l = name.replace("_", " ").replace("-", " ")
         name_score = sum(1 for t in q_terms if t in name_l)
@@ -787,31 +807,89 @@ def _pick_content_hits(question: str, hits: list[dict]) -> list[dict]:
         for marker in ("statement", "purpose", "sop", "essay", "recommendation", "transcript", "cv", "resume"):
             if marker in name_l and marker in q_terms:
                 name_score += 2
+        # Prefer docs with longer prose over thin OCR scraps when tied.
+        length_bonus = min(3, len(text) // 400)
+        if kind == "image":
+            name_score -= 0  # keep photos eligible; docs still win on length
         ordinal = hit.get("ordinal")
         try:
             ordinal_key = int(ordinal) if ordinal is not None else idx
         except (TypeError, ValueError):
             ordinal_key = idx
-        docs.append((name_score, -ordinal_key, hit))
+        docs.append((name_score + length_bonus, -ordinal_key, hit))
     docs.sort(key=lambda item: (item[0], item[1]), reverse=True)
     if not docs:
-        return [h for h in hits if not _is_metadata_card(h.get("text") or "")][:3] or hits[:1]
+        return [h for h in hits if _has_usable_body(h)][:3] or [
+            h for h in hits if not _is_metadata_card(h.get("text") or "")
+        ][:3] or hits[:1]
     # Keep chunks from the best-matching file first, in reading order.
     best_path = docs[0][2].get("path")
     same = [h for _, _, h in docs if h.get("path") == best_path]
     same.sort(key=lambda h: int(h["ordinal"]) if h.get("ordinal") is not None else 0)
     other = [h for _, _, h in docs if h.get("path") != best_path]
-    return (same + other)[:4]
+    return (same + other)[:5]
 
 
 def _clean_excerpt(text: str) -> str:
     """Turn raw chunk text into readable prose."""
     cleaned = text or ""
     cleaned = re.sub(r"[#*_`]+", " ", cleaned)
+    # Drop CLIP / OCR housekeeping lines from the prose summary.
+    cleaned = re.sub(r"(?im)^Visual scene tags:\s*.+$", " ", cleaned)
+    cleaned = re.sub(r"(?im)^(File:|Interpreted metadata).+$", " ", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     # Drop leftover markdown section labels like "Overview :"
     cleaned = re.sub(r"^(Overview|Summary|Introduction)\s*[:.\-]\s*", "", cleaned, flags=re.I)
     return cleaned.strip()
+
+
+def _extractive_about_summary(body: str, *, max_sentences: int = 4, max_chars: int = 680) -> str:
+    """Pick informative sentences (no LLM) for 'what's this about?'."""
+    compact = _clean_excerpt(body)
+    if not compact:
+        return ""
+    # Also split on newlines common in OCR dumps.
+    rough = re.split(r"(?<=[.!?])\s+|\n+", compact)
+    sentences = []
+    seen = set()
+    stop = {
+        "the", "and", "for", "with", "from", "this", "that", "have", "will",
+        "your", "file", "page", "http", "https", "www",
+    }
+    for raw in rough:
+        s = re.sub(r"\s+", " ", (raw or "").strip(" -\u2022\t"))
+        if len(s) < 28:
+            continue
+        key = s.lower()[:80]
+        if key in seen:
+            continue
+        # Skip pure UI / form noise.
+        if re.fullmatch(r"[\d\W]+", s):
+            continue
+        words = re.findall(r"[A-Za-z\u1200-\u137F]{3,}", s)
+        if len(words) < 4:
+            continue
+        content_words = [w for w in words if w.lower() not in stop]
+        score = len(content_words) + min(8, len(s) // 40)
+        # Prefer early document sentences slightly.
+        score += max(0, 4 - len(sentences))
+        sentences.append((score, s))
+        seen.add(key)
+    if not sentences:
+        snippet = compact[:max_chars].rsplit(" ", 1)[0].strip() if len(compact) > max_chars else compact
+        if snippet and snippet[-1] not in ".!?":
+            snippet += "."
+        return snippet
+    sentences.sort(key=lambda item: item[0], reverse=True)
+    # Restore roughly original order among the top picks.
+    top = sentences[:max_sentences]
+    top.sort(key=lambda item: compact.find(item[1]) if item[1] in compact else 10**9)
+    snippet = " ".join(s for _, s in top).strip()
+    if len(snippet) > max_chars:
+        snippet = snippet[: max_chars - 1].rsplit(" ", 1)[0].rstrip(",;:") + "."
+    if snippet and snippet[-1] not in ".!?":
+        snippet += "."
+    return snippet
 
 
 def _friendly_kind(kind: str | None) -> str:
@@ -857,7 +935,7 @@ def _describe_hit(hit: dict, *, sentence: bool = False) -> str:
 
 
 def _content_file_answer(question: str, hits: list[dict], language: str) -> str:
-    """Answer from document text when the user asks about content."""
+    """Extractive 'what's this about?' from document / OCR text (no LLM)."""
     picked = _pick_content_hits(question, hits)
     if not picked:
         return _template_file_answer(question, hits, language)
@@ -868,38 +946,49 @@ def _content_file_answer(question: str, hits: list[dict], language: str) -> str:
     for hit in picked:
         if path and hit.get("path") != path:
             continue
-        text = (hit.get("text") or hit.get("answer_en") or "").strip()
-        if text and not _is_metadata_card(text):
+        text = _body_text(hit)
+        if text:
             body_parts.append(text)
     body = "\n".join(body_parts).strip()
     if not body:
-        body = (best.get("text") or best.get("preview") or "").strip()
-    if not body or _is_metadata_card(body):
+        body = _body_text(best)
+    if not body:
         return _template_file_answer(question, hits, language)
 
-    compact = _clean_excerpt(body)
-    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", compact) if s.strip()]
-    # Prefer complete sentences; take 2–3.
-    snippet = " ".join(sentences[:3]).strip()
-    if len(snippet) > 520:
-        snippet = snippet[:517].rsplit(" ", 1)[0].rstrip(",;:") + "."
-    if snippet and snippet[-1] not in ".!?":
-        snippet += "."
+    snippet = _extractive_about_summary(body)
+    tags = _scene_tags_from_preview(body) or _scene_tags_from_preview(best.get("preview"))
+    place = ", ".join(p for p in (best.get("city"), best.get("country")) if p)
+    when = (best.get("captured_at") or "")[:10]
+
+    if not snippet and not tags:
+        return _template_file_answer(question, hits, language)
 
     folder = _friendly_folder(best.get("path") or "")
     kind = _friendly_kind(best.get("kind"))
     if language == "am":
         where = f" በ{folder}" if folder else ""
-        return f"ከ“{name}”{where} የሚከተለውን አገኘሁ። {snippet}"
+        bits = snippet or tags
+        return f"ከ“{name}”{where} የሚከተለውን አገኘሁ። {bits}"
 
     lead = f"Your {kind} “{name}”"
     if folder:
         lead += f" in {folder}"
+    extras = []
+    if place:
+        extras.append(place)
+    if when:
+        extras.append(when)
+    if extras:
+        lead += f" ({'; '.join(extras)})"
     lead += " is mainly about this:"
-    return (
-        f"{lead}\n\n{snippet}\n\n"
-        "Click a file name below to open it and read the rest."
-    )
+
+    lines = [lead, "", snippet] if snippet else [lead]
+    if tags:
+        lines.append("")
+        lines.append(f"Visual cues: {tags}.")
+    lines.append("")
+    lines.append("Click a file name below to open it and read the rest.")
+    return "\n".join(lines).strip()
 
 
 def _template_file_answer(question: str, hits: list[dict], language: str) -> str:

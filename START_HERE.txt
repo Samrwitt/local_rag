@@ -1,53 +1,47 @@
 Shelf — how to open it
 
 ========================================
-ONE-CLICK APP (if you received Shelf-linux.zip or Shelf-windows.zip)
+ONE-CLICK APP (Shelf-linux.zip / Shelf-windows.zip)
 ========================================
 1. Unzip the folder.
-2. Linux: double-click “Shelf” or “Shelf.desktop”
+2. Linux: double-click “Shelf” or Run-Shelf.sh
    Windows: double-click Shelf.exe or Run-Shelf.bat
 3. A browser window opens with Shelf.
-4. Optional AI: open Settings in the app and paste YOUR Gemini key
-   (never reuse someone else’s key).
-
-Search works offline. No Python install needed for these builds.
+4. Local AI is built into the product:
+   - If Ollama is bundled or already installed, Shelf starts it and
+     downloads the answer model once (needs internet the first time).
+   - If you see “Install Ollama”, get it from https://ollama.com/download
+     then open Settings → Set up / repair AI.
 
 ========================================
 WINDOWS (source zip / Run-Shelf.bat)
 ========================================
-1. Unzip Shelf-app.zip (you get a folder named Shelf).
-2. Double-click:  Run-Shelf.bat
-   (or scripts\run_shelf.bat — same thing)
-3. First run needs internet for Python packages (a few minutes).
-   The embedding model is usually already inside models\ — no HF download.
-4. A browser window opens with Shelf.
+1. Unzip Shelf-app.zip
+2. Install Ollama once: https://ollama.com/download
+3. Double-click Run-Shelf.bat
+4. First run installs Python packages (internet) and may download the AI model.
 
 In the app:
-  - Step 1: Add files (pick Place → folder → file)
-  - Step 2: Ask anything
-  - Settings: optional Gemini key for richer answers
-  - If Add is locked, click "Stop indexing"
-  - Prefer adding one file; whole-folder add is limited to ~80 files
+  - Add files → Ask anything
+  - Settings → Set up / repair AI if answers look incomplete
 
-If it says Python was not found:
+If Python was not found:
   - Install Python 3 from https://www.python.org/downloads/
   - CHECK: "Add python.exe to PATH"
-  - Open a NEW window and run Run-Shelf.bat again
 
 If it fails: send data\shelf-launch.log
 
 ========================================
 LINUX / macOS (source zip)
 ========================================
-Preferred: open Terminal and run:
+1. Install Ollama once: https://ollama.com/download
+2. In Terminal:
 
   cd ~/Desktop/Shelf
   chmod +x Run-Shelf.sh scripts/run_shelf.sh
   ./Run-Shelf.sh
 
-You can also try double-clicking Shelf.desktop (may need “Allow launching”).
-
-If Python is missing (Ubuntu/Debian):
+Ubuntu Python (if needed):
 
   sudo apt update
   sudo apt install -y python3 python3-venv python3-pip
@@ -56,16 +50,12 @@ Optional OCR:
 
   sudo apt install -y tesseract-ocr
 
-Gemini (optional): Settings in the app, or edit .env and set GEMINI_API_KEY=…
-Search works without that.
-
 If it fails: send data/shelf-launch.log
 
 ========================================
 FOR THE PERSON WHO BUILDS THE ZIP
 ========================================
-- Always use ./scripts/build_share_zip.sh (or the PyInstaller build scripts).
-- Never send your .env or data/index.sqlite.
-- Run scripts/vendor_minilm.sh once so models/ ships offline weights.
-- Windows .exe: build on Windows with scripts\build_windows.ps1
-- Linux app: build on Linux with scripts/build_linux.sh
+- Prefer ./scripts/build_linux.sh or scripts\build_windows.ps1
+- For a sellable one-click build, copy the Ollama binary into vendor/ollama/
+- Always use the share/build scripts (never ship .env or data/index.sqlite)
+- Run scripts/vendor_minilm.sh so models/ ships offline search weights

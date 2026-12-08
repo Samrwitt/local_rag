@@ -23,11 +23,15 @@ from local_rag.library import build_library, filter_library
 from local_rag.permissions import load_permissions, save_permissions
 from local_rag.pipeline import index_folder, index_paths
 from local_rag.settings import MODEL_ID, ROOT, STATIC_DIR
+from local_rag.ollama import DEFAULT_BASE_URL as OLLAMA_DEFAULT_URL
+from local_rag.ollama import DEFAULT_MODEL as OLLAMA_DEFAULT_MODEL
+from local_rag.ollama import ensure_runtime_async, get_ai_status, probe_ollama
 from local_rag.user_settings import (
     get_settings,
     public_settings,
     resolved_answer_mode,
     resolved_gemini_key,
+    resolved_ollama,
     save_settings,
 )
 from local_rag import kb, store
@@ -158,6 +162,16 @@ def _warm_models() -> None:
             clip_text_embedding("warm-up photo query")
         except Exception:
             pass
+        # Built-in local AI (Ollama + default model) — core product path.
+        try:
+            prefs = get_settings()
+            ensure_runtime_async(
+                model=prefs.get("ollama_model") or OLLAMA_DEFAULT_MODEL,
+                base_url=prefs.get("ollama_base_url") or OLLAMA_DEFAULT_URL,
+                pull_if_missing=True,
+            )
+        except Exception:
+            pass
 
     threading.Thread(target=run, daemon=True).start()
 
@@ -188,8 +202,8 @@ class QueryRequest(BaseModel):
     size_max: int | None = None
     date_from: str | None = None
     date_to: str | None = None
-    llm_base_url: str = "http://127.0.0.1:11434/v1"
-    llm_model: str = "qwen2.5:1.5b"
+    llm_base_url: str | None = None
+    llm_model: str | None = None
     llm_api_key: str = ""
     gemini_model: str | None = None
     gemini_api_key: str | None = None
@@ -200,6 +214,8 @@ class SettingsUpdate(BaseModel):
     gemini_model: str | None = None
     answer_mode: str | None = None
     clear_gemini_key: bool = False
+    ollama_base_url: str | None = None
+    ollama_model: str | None = None
 
 
 class ChatCreate(BaseModel):
@@ -283,18 +299,48 @@ def settings_set(body: SettingsUpdate):
         update["gemini_model"] = body.gemini_model
     if body.answer_mode is not None:
         update["answer_mode"] = body.answer_mode
+    if body.ollama_base_url is not None:
+        update["ollama_base_url"] = body.ollama_base_url
+    if body.ollama_model is not None:
+        update["ollama_model"] = body.ollama_model
     saved = save_settings(update) if update else get_settings()
-    # Optional live check when a key was just set.
+    # Optional live check when a Gemini key was just set.
     check = None
-    key = (saved.get("gemini_api_key") or "").strip()
-    if key and (body.gemini_api_key is not None or body.clear_gemini_key is False):
-        if body.gemini_api_key is not None and body.gemini_api_key.strip():
-            check = verify_gemini(api_key=key, model=saved.get("gemini_model") or None)
+    if body.gemini_api_key is not None and body.gemini_api_key.strip():
+        check = verify_gemini(
+            api_key=body.gemini_api_key.strip(),
+            model=saved.get("gemini_model") or None,
+        )
     return {
         "ok": True,
         **public_settings(),
         "gemini_check": check,
+        "ollama": probe_ollama(saved.get("ollama_base_url")),
     }
+
+
+@app.get("/api/ollama/status")
+def ollama_status():
+    prefs = get_settings()
+    probe = probe_ollama(prefs.get("ollama_base_url") or OLLAMA_DEFAULT_URL)
+    return {**probe, "ai": get_ai_status()}
+
+
+@app.get("/api/ai/status")
+def ai_status():
+    return {"ok": True, **get_ai_status(), **public_settings()}
+
+
+@app.post("/api/ai/setup")
+def ai_setup():
+    """Kick (or re-kick) local AI ensure: start Ollama + pull model."""
+    prefs = get_settings()
+    ensure_runtime_async(
+        model=prefs.get("ollama_model") or OLLAMA_DEFAULT_MODEL,
+        base_url=prefs.get("ollama_base_url") or OLLAMA_DEFAULT_URL,
+        pull_if_missing=True,
+    )
+    return {"ok": True, **get_ai_status()}
 
 
 @app.get("/api/chats")
@@ -807,8 +853,23 @@ def query(body: QueryRequest):
     hits = _apply_source_filters(result.get("sources") or [], body)[: body.k]
     mode = resolved_answer_mode(body.mode)
     gemini_key = resolved_gemini_key(body.gemini_api_key)
+    prefs = get_settings()
+    ollama_url, ollama_model = resolved_ollama(
+        body.llm_base_url or prefs.get("ollama_base_url"),
+        body.llm_model or prefs.get("ollama_model"),
+    )
     if mode in {"auto", "default", ""}:
-        mode = "gemini" if gemini_key else "local"
+        mode = "ollama"
+    # Product path: always try built-in local AI when mode is ollama.
+    ai = get_ai_status()
+    if mode == "ollama" and not (ai.get("reachable") and ai.get("model_ready")):
+        # Kick setup if needed; still answer with extractive until ready.
+        if ai.get("phase") in {"idle", "needs_install", "error"}:
+            ensure_runtime_async(
+                model=ollama_model,
+                base_url=ollama_url,
+                pull_if_missing=True,
+            )
     payload = {
         "mode": mode,
         "question": question,
@@ -834,10 +895,28 @@ def query(body: QueryRequest):
     }
 
     if mode not in {"local", "verified"} and not (result.get("abstained") or not hits):
-        if mode in {"gemini", "ai"}:
+        if mode in {"ollama", "llm"}:
+            request_body = llm_request_body(question, hits, ollama_model)
+            try:
+                payload["answer"] = call_llm(
+                    ollama_url, ollama_model, body.llm_api_key, request_body
+                )
+                payload["llm_used"] = True
+                payload["llm_provider"] = "ollama"
+                payload["llm_model"] = ollama_model
+            except Exception as exc:
+                payload["llm_error"] = str(exc)
+                # Keep extractive answer; surface AI setup status for the UI.
+                payload["mode"] = "local"
+                payload["ai"] = get_ai_status()
+                if not payload.get("answer"):
+                    payload["answer"] = (
+                        "Local AI is still starting. I found matching files, but "
+                        "full answers need Ollama ready — open Settings if this persists."
+                    )
+        elif mode in {"gemini", "ai"}:
             if gemini_key:
                 try:
-                    prefs = get_settings()
                     payload["answer"] = call_gemini(
                         question,
                         hits,
@@ -848,17 +927,7 @@ def query(body: QueryRequest):
                     payload["llm_provider"] = "gemini"
                 except Exception as exc:
                     payload["llm_error"] = str(exc)
-        elif mode == "llm":
-            request_body = llm_request_body(question, hits, body.llm_model)
-            try:
-                payload["answer"] = call_llm(
-                    body.llm_base_url, body.llm_model, body.llm_api_key, request_body
-                )
-                payload["llm_used"] = True
-                payload["llm_provider"] = "openai_compatible"
-            except Exception as exc:
-                payload["llm_error"] = str(exc)
-        elif mode not in {"local", "verified", "gemini", "ai", "llm"}:
+        elif mode not in {"local", "verified", "gemini", "ai", "ollama", "llm"}:
             raise HTTPException(status_code=400, detail=f"Unknown mode: {body.mode}")
 
     if chat_id:

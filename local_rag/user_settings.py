@@ -1,7 +1,7 @@
 """Per-user Shelf settings stored outside the shareable project tree.
 
-Gemini keys and UI prefs live under ~/.config/shelf/ (or %APPDATA%/Shelf on
-Windows) so build_share_zip never ships them, even if someone zips by hand.
+Prefs live under ~/.config/shelf/ (or %APPDATA%/Shelf on Windows) so
+build_share_zip never ships them, even if someone zips by hand.
 """
 
 from __future__ import annotations
@@ -11,12 +11,17 @@ import os
 import threading
 from pathlib import Path
 
+from local_rag.ollama import DEFAULT_BASE_URL, DEFAULT_MODEL
+
 _lock = threading.Lock()
 
 DEFAULTS = {
     "gemini_api_key": "",
     "gemini_model": "",
-    "answer_mode": "auto",  # auto | local | gemini
+    # Product default: always use built-in local AI (Ollama). Extractive is fallback only.
+    "answer_mode": "ollama",  # ollama | local | gemini
+    "ollama_base_url": DEFAULT_BASE_URL,
+    "ollama_model": DEFAULT_MODEL,
 }
 
 
@@ -63,12 +68,19 @@ def save_settings(update: dict) -> dict:
         for key in DEFAULTS:
             if key in update and update[key] is not None:
                 current[key] = update[key]
-        # Normalize
         current["gemini_api_key"] = str(current.get("gemini_api_key") or "").strip()
         current["gemini_model"] = str(current.get("gemini_model") or "").strip()
-        mode = str(current.get("answer_mode") or "auto").strip().lower()
-        if mode not in {"auto", "local", "gemini"}:
-            mode = "auto"
+        current["ollama_base_url"] = (
+            str(current.get("ollama_base_url") or DEFAULT_BASE_URL).strip() or DEFAULT_BASE_URL
+        )
+        current["ollama_model"] = (
+            str(current.get("ollama_model") or DEFAULT_MODEL).strip() or DEFAULT_MODEL
+        )
+        mode = str(current.get("answer_mode") or "ollama").strip().lower()
+        if mode in {"auto", "default", "llm"}:
+            mode = "ollama"
+        if mode not in {"local", "ollama", "gemini"}:
+            mode = "ollama"
         current["answer_mode"] = mode
         path = settings_path()
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -81,14 +93,24 @@ def save_settings(update: dict) -> dict:
 
 
 def public_settings() -> dict:
-    """Safe for /api/info — never includes the raw key."""
+    """Safe for /api/info — never includes the raw Gemini key."""
+    from local_rag.ollama import get_ai_status, probe_ollama
+
     data = get_settings()
     key = (data.get("gemini_api_key") or "").strip()
+    ollama = probe_ollama(data.get("ollama_base_url") or DEFAULT_BASE_URL)
+    ai = get_ai_status()
     return {
-        "answer_mode": data.get("answer_mode") or "auto",
+        "answer_mode": data.get("answer_mode") or "ollama",
         "gemini_model": data.get("gemini_model") or "",
         "gemini_key_set": bool(key),
         "gemini_key_hint": (f"…{key[-4:]}" if len(key) >= 4 else ("set" if key else "")),
+        "ollama_base_url": data.get("ollama_base_url") or DEFAULT_BASE_URL,
+        "ollama_model": data.get("ollama_model") or DEFAULT_MODEL,
+        "ollama_reachable": bool(ollama.get("reachable") or ai.get("reachable")),
+        "ollama_models": ollama.get("models") or ai.get("models") or [],
+        "ollama_suggested_model": ollama.get("suggested_model") or DEFAULT_MODEL,
+        "ai": ai,
         "settings_path": str(settings_path()),
     }
 
@@ -104,5 +126,20 @@ def resolved_gemini_key(override: str | None = None) -> str:
 
 def resolved_answer_mode(override: str | None = None) -> str:
     if override and str(override).strip():
-        return str(override).strip().lower()
-    return (get_settings().get("answer_mode") or "auto").strip().lower()
+        mode = str(override).strip().lower()
+    else:
+        mode = (get_settings().get("answer_mode") or "ollama").strip().lower()
+    if mode in {"auto", "default", "llm", ""}:
+        return "ollama"
+    return mode
+
+
+def resolved_ollama(base_url: str | None = None, model: str | None = None) -> tuple[str, str]:
+    data = get_settings()
+    url = (base_url or data.get("ollama_base_url") or DEFAULT_BASE_URL).strip() or DEFAULT_BASE_URL
+    mid = (model or data.get("ollama_model") or DEFAULT_MODEL).strip() or DEFAULT_MODEL
+    if not url.endswith("/v1") and not url.endswith("/v1/"):
+        # Keep OpenAI-compatible chat path.
+        if url.rstrip("/").endswith("11434"):
+            url = url.rstrip("/") + "/v1"
+    return url, mid

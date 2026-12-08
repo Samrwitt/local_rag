@@ -385,7 +385,7 @@ def _parse_pdf_date(raw: str) -> str | None:
     return None
 
 
-def _ocr_pdf_pages(path: Path, max_pages: int = 3) -> tuple[str, str | None]:
+def _ocr_pdf_pages(path: Path, max_pages: int = 5) -> tuple[str, str | None]:
     pages = _pdf_page_count(path)
     last = min(pages or 1, max_pages)
     with tempfile.TemporaryDirectory(prefix="localrag-pdf-") as tmp:
@@ -804,11 +804,15 @@ def _tesseract(path: Path) -> tuple[str, str | None]:
 def _usable_ocr(text: str) -> str | None:
     cleaned = re.sub(r"[^\S\n]+", " ", text or "")
     cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
-    words = re.findall(r"[A-Za-z]{3,}", cleaned)
-    if len(words) < 5:
+    # Latin + Ethiopic letters so Amharic OCR can contribute to "about" answers.
+    words = re.findall(r"[A-Za-z\u1200-\u137F]{3,}", cleaned)
+    if len(words) < 3:
         return None
-    letters = re.findall(r"[A-Za-z]", cleaned)
-    if not letters or len(words) * 4 < len(letters) / 2:
+    letters = re.findall(r"[A-Za-z\u1200-\u137F]", cleaned)
+    if not letters:
+        return None
+    # Reject garbage with almost no word-like tokens relative to letter soup.
+    if len(words) * 5 < len(letters) / 2:
         return None
     return cleaned[:MAX_TEXT_CHARS]
 
