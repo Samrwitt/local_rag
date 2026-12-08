@@ -43,6 +43,19 @@ def roots() -> list[dict]:
     return out
 
 
+def personal_pc_root() -> dict:
+    """Default “index this computer” target: the user’s home folder.
+
+    Pipeline skip rules already ignore caches, venvs, node_modules, etc.
+    """
+    home = Path.home()
+    return {
+        "label": "This computer",
+        "path": str(home),
+        "places": roots(),
+    }
+
+
 def list_dir(path: str | None = None) -> dict:
     home = Path.home()
     current = Path(path).expanduser() if path else home

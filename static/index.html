@@ -971,6 +971,101 @@
       box-shadow: var(--shadow);
       padding: 24px;
     }
+
+    /* First-launch wizard — one calm screen at a time */
+    .first-run {
+      position: fixed;
+      inset: 0;
+      z-index: 60;
+      display: flex;
+      align-items: stretch;
+      justify-content: center;
+      background:
+        radial-gradient(1200px 600px at 20% -10%, color-mix(in srgb, var(--accent) 18%, transparent), transparent 55%),
+        linear-gradient(165deg, var(--bg) 0%, color-mix(in srgb, var(--surface) 80%, var(--bg)) 100%);
+      padding: clamp(24px, 6vh, 56px) 20px;
+      overflow: auto;
+    }
+    .first-run[hidden] { display: none !important; }
+    .first-run-card {
+      width: min(520px, 100%);
+      margin: auto;
+      text-align: left;
+    }
+    .first-run-brand {
+      font-family: "Instrument Serif", Georgia, serif;
+      font-size: clamp(3rem, 8vw, 4.2rem);
+      font-weight: 400;
+      letter-spacing: -0.03em;
+      line-height: 1;
+      margin: 0 0 18px;
+      color: var(--ink);
+    }
+    .first-run-lead {
+      font-size: 1.15rem;
+      line-height: 1.45;
+      color: var(--ink);
+      margin: 0 0 12px;
+      max-width: 34ch;
+    }
+    .first-run-sub {
+      color: var(--mute);
+      font-size: 0.95rem;
+      line-height: 1.5;
+      margin: 0 0 28px;
+      max-width: 40ch;
+    }
+    .first-run-actions {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      align-items: stretch;
+      max-width: 320px;
+    }
+    .first-run-actions .btn {
+      justify-content: center;
+      min-height: 48px;
+      font-size: 1rem;
+    }
+    .first-run-step[hidden] { display: none !important; }
+    .first-run-meters {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+      margin: 22px 0 18px;
+    }
+    .first-run-meters .meter {
+      background: color-mix(in srgb, var(--surface) 88%, var(--bg));
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 12px 10px;
+      text-align: center;
+    }
+    .first-run-meters .meter b {
+      display: block;
+      font-size: 1.25rem;
+      font-weight: 600;
+    }
+    .first-run-meters .meter span {
+      color: var(--mute);
+      font-size: 0.75rem;
+    }
+    .first-run .bar {
+      height: 8px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--line) 70%, transparent);
+      overflow: hidden;
+      margin: 8px 0 16px;
+    }
+    .first-run .bar > i {
+      display: block;
+      height: 100%;
+      width: 0%;
+      background: var(--accent);
+      border-radius: inherit;
+      transition: width 0.25s ease;
+    }
+    body.first-run-active .shell { visibility: hidden; pointer-events: none; }
     .modal h2 {
       margin: 0 0 8px;
       font-family: "Instrument Serif", Georgia, serif;
@@ -1061,6 +1156,51 @@
   </style>
 </head>
 <body>
+  <div class="first-run" id="first-run" hidden>
+    <div class="first-run-card">
+      <div class="first-run-step" id="fr-welcome">
+        <p class="first-run-brand">Shelf</p>
+        <p class="first-run-lead">Search the files on this computer in plain language.</p>
+        <p class="first-run-sub">
+          Photos, PDFs, notes, and videos stay where they are. Shelf builds a private search list on this device — nothing is uploaded.
+        </p>
+        <div class="first-run-actions">
+          <button class="btn primary" type="button" id="fr-index-pc">Index this computer</button>
+          <button class="btn" type="button" id="fr-skip">Skip — I’ll add folders later</button>
+        </div>
+      </div>
+
+      <div class="first-run-step" id="fr-indexing" hidden>
+        <p class="first-run-brand" style="font-size:clamp(2.2rem,6vw,3rem)">Indexing</p>
+        <p class="first-run-lead" id="fr-index-lead">Looking through your personal folders…</p>
+        <p class="first-run-sub" id="fr-index-sub">This can take a few minutes the first time. You can pause or cancel.</p>
+        <div class="bar" aria-hidden="true"><i id="fr-progress-bar"></i></div>
+        <div class="first-run-meters">
+          <div class="meter"><b id="fr-m-found">0</b><span>Found</span></div>
+          <div class="meter"><b id="fr-m-done">0</b><span>Done</span></div>
+          <div class="meter"><b id="fr-m-wait">0</b><span>Waiting</span></div>
+        </div>
+        <p class="hint" id="fr-index-msg">Starting…</p>
+        <div class="row" style="margin-top:18px">
+          <button class="btn" type="button" id="fr-pause">Pause</button>
+          <button class="btn" type="button" id="fr-resume" hidden>Resume</button>
+          <button class="btn danger" type="button" id="fr-cancel">Cancel</button>
+        </div>
+      </div>
+
+      <div class="first-run-step" id="fr-ready" hidden>
+        <p class="first-run-brand" style="font-size:clamp(2.2rem,6vw,3rem)">You’re ready</p>
+        <p class="first-run-lead" id="fr-ready-lead">Start chatting about your files.</p>
+        <p class="first-run-sub">
+          In any chat, open <strong>Add</strong> to index one more folder or file. Your originals never move.
+        </p>
+        <div class="first-run-actions">
+          <button class="btn primary" type="button" id="fr-start-chat">Start chatting</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div class="shell">
   <aside class="sidebar" aria-label="Chats">
     <div class="side-brand">Shelf</div>
@@ -1186,8 +1326,8 @@
     <section class="view" id="view-add" hidden>
       <div class="card" id="onboard">
         <p class="hero-copy">
-          <strong>Get started in three steps.</strong>
-          Choose a place on this computer, pick a folder, then start adding. Your original files are never moved.
+          <strong>Add files to this chat.</strong>
+          Pick a folder or one file to search here. Your originals never move. You can also have indexed the whole computer at first launch.
         </p>
         <div class="pickers">
           <label class="field">Place
@@ -1351,6 +1491,8 @@
       aiPhase: "idle",
       aiMessage: "",
       aiModelReady: false,
+      onboardingActive: false,
+      onboardingIndexed: false,
     };
 
     function ensureSession(id) {
@@ -2326,6 +2468,18 @@
       }
     };
 
+    function friendlyJobLine(last) {
+      return (last || "")
+        .replace(/^Queued add #\d+$/i, "Starting to add your files…")
+        .replace(/^Reading /, "Adding ")
+        .replace(/^Selected /, "Preparing ")
+        .replace(/^Found (\d+) supported files.*/, "Found $1 files")
+        .replace(/^Starting…$/, "Starting…")
+        .replace(/^Paused\. Resume when you are ready\.$/, "Paused — press Resume to continue.")
+        .replace(/^Resumed\.$/, "Continuing…")
+        || "Working…";
+    }
+
     function updateProgress(job) {
       const p = job.progress || {};
       const discovered = Number(p.discovered || 0);
@@ -2345,24 +2499,122 @@
       els.progressBar.style.width = `${pct}%`;
       const lines = job.log || [];
       const last = lines[lines.length - 1] || "";
-      els.progressMsg.textContent = last
-        .replace(/^Reading /, "Adding ")
-        .replace(/^Selected /, "Preparing ")
-        .replace(/^Found (\d+) supported files.*/, "Found $1 files")
-        .replace(/^Starting…$/, "Starting…")
-        .replace(/^Paused\. Resume when you are ready\.$/, "Paused — press Resume to continue.")
-        .replace(/^Resumed\.$/, "Continuing…")
-        || "Working…";
+      els.progressMsg.textContent = friendlyJobLine(last);
       state.paused = !!job.pause;
       els.pauseBtn.hidden = state.paused;
       els.resumeBtn.hidden = !state.paused;
       els.progressTitle.textContent = state.paused ? "Paused" : "Adding files…";
+
+      // Mirror into first-run indexing screen when active.
+      const frBar = document.querySelector("#fr-progress-bar");
+      if (state.onboardingActive && frBar) {
+        frBar.style.width = `${pct}%`;
+        const frFound = document.querySelector("#fr-m-found");
+        const frDone = document.querySelector("#fr-m-done");
+        const frWait = document.querySelector("#fr-m-wait");
+        const frMsg = document.querySelector("#fr-index-msg");
+        if (frFound) frFound.textContent = discovered;
+        if (frDone) frDone.textContent = processed + unchanged;
+        if (frWait) frWait.textContent = pending;
+        if (frMsg) frMsg.textContent = friendlyJobLine(last);
+        const frPause = document.querySelector("#fr-pause");
+        const frResume = document.querySelector("#fr-resume");
+        if (frPause) frPause.hidden = state.paused;
+        if (frResume) frResume.hidden = !state.paused;
+      }
+    }
+
+    function showFirstRunStep(id) {
+      ["fr-welcome", "fr-indexing", "fr-ready"].forEach(stepId => {
+        const el = document.querySelector(`#${stepId}`);
+        if (el) el.hidden = stepId !== id;
+      });
+    }
+
+    function openFirstRun() {
+      state.onboardingActive = true;
+      document.body.classList.add("first-run-active");
+      const gate = document.querySelector("#first-run");
+      if (gate) gate.hidden = false;
+      showFirstRunStep("fr-welcome");
+    }
+
+    async function finishFirstRun({ indexed = false } = {}) {
+      await fetch("/api/onboarding/complete", { method: "POST" }).catch(() => ({}));
+      state.onboardingActive = false;
+      state.onboardingIndexed = indexed;
+      document.body.classList.remove("first-run-active");
+      const gate = document.querySelector("#first-run");
+      if (gate) gate.hidden = true;
+      await loadInfoAndFilters();
+      if (state.chatId) await selectChat(state.chatId);
+      setView("search");
+      toast(indexed ? "You’re set — ask about your files" : "Add a folder whenever you’re ready");
+    }
+
+    async function startFirstRunIndex() {
+      showFirstRunStep("fr-indexing");
+      const lead = document.querySelector("#fr-index-lead");
+      const sub = document.querySelector("#fr-index-sub");
+      if (lead) lead.textContent = "Looking through your personal folders…";
+      if (sub) sub.textContent = "Documents, Desktop, Photos, Downloads, and the rest of your home folder. Originals stay put.";
+      const res = await fetch("/api/onboarding/index-pc", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const msg = document.querySelector("#fr-index-msg");
+        if (msg) msg.textContent = data.detail || "Could not start indexing.";
+        return;
+      }
+      if (data.chat_id) ensureSession(data.chat_id);
+      if (state.poll) clearInterval(state.poll);
+      state.poll = setInterval(pollJob, 700);
+      pollJob();
     }
 
     async function pollJob() {
       const res = await fetch("/api/job");
       const job = await res.json();
       const running = job.state === "running";
+      if (state.onboardingActive) {
+        // Keep main progress card hidden during wizard.
+        els.progress.hidden = true;
+        if (running) {
+          updateProgress(job);
+          return;
+        }
+        updateProgress(job);
+        if (state.poll) {
+          clearInterval(state.poll);
+          state.poll = null;
+        }
+        if (job.state === "done") {
+          state.onboardingIndexed = true;
+          const readyLead = document.querySelector("#fr-ready-lead");
+          const stats = job.stats || {};
+          const n = Number(stats.attached || stats.processed || 0);
+          if (readyLead) {
+            readyLead.textContent = n
+              ? `Shelf indexed your files. Start chatting whenever you like.`
+              : "Indexing finished. Start chatting — or add a specific folder from Add.";
+          }
+          showFirstRunStep("fr-ready");
+        } else if (job.state === "cancelled" || job.state === "error") {
+          const msg = document.querySelector("#fr-index-msg");
+          if (msg) {
+            msg.textContent = job.state === "cancelled"
+              ? "Indexing stopped. You can skip and add folders later."
+              : (job.error || "Something went wrong.");
+          }
+          // Offer ready/skip path after cancel/error.
+          const readyLead = document.querySelector("#fr-ready-lead");
+          if (readyLead) {
+            readyLead.textContent = "No problem — you can add a folder from Add anytime.";
+          }
+          showFirstRunStep("fr-ready");
+        }
+        return;
+      }
+
       els.progress.hidden = !(running || job.state === "done" || job.state === "cancelled" || job.state === "error");
       if (running) {
         updateProgress(job);
@@ -2730,9 +2982,43 @@
         }
       });
     });
-    loadInfoAndFilters();
-    pollJob();
-    bootBrowser();
+    document.querySelector("#fr-index-pc").onclick = () => startFirstRunIndex();
+    document.querySelector("#fr-skip").onclick = () => finishFirstRun({ indexed: false });
+    document.querySelector("#fr-start-chat").onclick = () => finishFirstRun({ indexed: state.onboardingIndexed });
+    document.querySelector("#fr-pause").onclick = async () => {
+      await fetch("/api/index/pause", { method: "POST" });
+      pollJob();
+    };
+    document.querySelector("#fr-resume").onclick = async () => {
+      await fetch("/api/index/resume", { method: "POST" });
+      pollJob();
+    };
+    document.querySelector("#fr-cancel").onclick = async () => {
+      await fetch("/api/index/cancel", { method: "POST" });
+      pollJob();
+    };
+
+    async function boot() {
+      let needOnboarding = true;
+      try {
+        const res = await fetch("/api/onboarding");
+        const data = await res.json();
+        needOnboarding = !data.complete;
+      } catch {
+        needOnboarding = true;
+      }
+      if (needOnboarding) {
+        openFirstRun();
+        // Still warm filters/chats in background so Start chatting is instant.
+        loadInfoAndFilters().catch(() => {});
+        bootBrowser().catch(() => {});
+        return;
+      }
+      await loadInfoAndFilters();
+      pollJob();
+      bootBrowser();
+    }
+    boot();
   </script>
 </body>
 </html>

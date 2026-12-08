@@ -22,6 +22,8 @@ DEFAULTS = {
     "answer_mode": "ollama",  # ollama | local | gemini
     "ollama_base_url": DEFAULT_BASE_URL,
     "ollama_model": DEFAULT_MODEL,
+    # First-launch wizard (welcome → optional full index → chat).
+    "onboarding_complete": False,
 }
 
 
@@ -82,6 +84,7 @@ def save_settings(update: dict) -> dict:
         if mode not in {"local", "ollama", "gemini"}:
             mode = "ollama"
         current["answer_mode"] = mode
+        current["onboarding_complete"] = bool(current.get("onboarding_complete"))
         path = settings_path()
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(current, indent=2) + "\n", encoding="utf-8")
@@ -112,6 +115,7 @@ def public_settings() -> dict:
         "ollama_suggested_model": ollama.get("suggested_model") or DEFAULT_MODEL,
         "ai": ai,
         "settings_path": str(settings_path()),
+        "onboarding_complete": bool(data.get("onboarding_complete")),
     }
 
 

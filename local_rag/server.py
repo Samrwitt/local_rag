@@ -17,7 +17,7 @@ from local_rag.envload import load_dotenv
 load_dotenv()
 
 from local_rag.answer import ask_verified, call_llm, llm_request_body, local_preview
-from local_rag.browse import list_dir, roots
+from local_rag.browse import list_dir, personal_pc_root, roots
 from local_rag.crawl.config import DEFAULT_CONFIG_PATH, load_crawl_config
 from local_rag.gemini import call_gemini, default_model, gemini_configured, verify_gemini
 from local_rag.library import build_library, filter_library
@@ -216,6 +216,7 @@ class SettingsUpdate(BaseModel):
     clear_gemini_key: bool = False
     ollama_base_url: str | None = None
     ollama_model: str | None = None
+    onboarding_complete: bool | None = None
 
 
 class ChatCreate(BaseModel):
@@ -303,6 +304,8 @@ def settings_set(body: SettingsUpdate):
         update["ollama_base_url"] = body.ollama_base_url
     if body.ollama_model is not None:
         update["ollama_model"] = body.ollama_model
+    if body.onboarding_complete is not None:
+        update["onboarding_complete"] = bool(body.onboarding_complete)
     saved = save_settings(update) if update else get_settings()
     # Optional live check when a Gemini key was just set.
     check = None
@@ -316,6 +319,43 @@ def settings_set(body: SettingsUpdate):
         **public_settings(),
         "gemini_check": check,
         "ollama": probe_ollama(saved.get("ollama_base_url")),
+    }
+
+
+@app.get("/api/onboarding")
+def onboarding_status():
+    prefs = get_settings()
+    pc = personal_pc_root()
+    return {
+        "ok": True,
+        "complete": bool(prefs.get("onboarding_complete")),
+        "pc_root": pc,
+        "indexed_files": len(store.list_files()),
+    }
+
+
+@app.post("/api/onboarding/complete")
+def onboarding_complete():
+    save_settings({"onboarding_complete": True})
+    return {"ok": True, "complete": True, **public_settings()}
+
+
+@app.post("/api/onboarding/index-pc")
+def onboarding_index_pc():
+    """First-run: create a 'My computer' chat and index the user's home folder."""
+    pc = personal_pc_root()
+    folder = pc["path"]
+    chat = store.create_chat(title="My computer")
+    chat_id = chat["id"]
+
+    # Reuse the normal index job with this chat attached.
+    body = IndexRequest(path=folder, max_files=None, chat_id=chat_id, purge_missing=False)
+    result = start_index(body)
+    return {
+        "ok": True,
+        "chat_id": chat_id,
+        "path": folder,
+        "job": result,
     }
 
 
@@ -704,7 +744,7 @@ def start_index(body: IndexRequest):
                     "index_paths",
                     {"paths": paths, "chat_id": chat_id},
                 )
-                _log(f"Queued add #{job_id}")
+                _log("Starting to add your files…")
                 stats = index_paths(
                     paths,
                     on_event=_log,
@@ -733,7 +773,7 @@ def start_index(body: IndexRequest):
                         "chat_id": chat_id,
                     },
                 )
-                _log(f"Queued add #{job_id}")
+                _log("Starting to add your files…")
                 if body.purge_missing:
                     from local_rag.indexing import sync_roots
 

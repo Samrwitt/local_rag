@@ -528,13 +528,19 @@ def _chat_metadata_answer(files: list[dict], question: str, language: str) -> tu
     elif focus == "duration":
         timed = [f for f in files if f.get("duration")]
         if timed:
-            lines.append(f"{len(timed)} file(s) have duration metadata:")
-            for f in timed[:6]:
+            if len(timed) == 1:
+                f = timed[0]
+                dur = _format_duration(f.get("duration")) or "unknown length"
                 lines.append(
-                    f"• {f.get('name')}: {f.get('duration')}"
+                    f"“{f.get('name') or 'That file'}” is about {dur}."
                 )
+            else:
+                lines.append(f"Here’s how long {len(timed)} files are:")
+                for f in timed[:6]:
+                    dur = _format_duration(f.get("duration")) or "unknown"
+                    lines.append(f"• {f.get('name')}: about {dur}")
         else:
-            lines.append("No duration metadata is stored for these files.")
+            lines.append("Shelf doesn’t know the length of these files yet.")
     elif focus == "tags":
         tagged = [(f, _scene_tags_from_preview(f.get("preview"))) for f in files]
         tagged = [(f, t) for f, t in tagged if t]
@@ -1044,25 +1050,44 @@ def _format_duration(seconds: float | int | None) -> str:
         return ""
     if sec <= 0:
         return ""
+    # Whole seconds for short clips; keep it conversational.
     if sec < 60:
-        return f"{sec:.1f} seconds"
+        n = int(round(sec))
+        return f"{n} second{'s' if n != 1 else ''}"
     mins = int(sec // 60)
-    rem = sec - mins * 60
+    rem = int(round(sec - mins * 60))
     if mins < 60:
-        return f"{mins} min {rem:.0f} sec" if rem >= 1 else f"{mins} min"
+        if rem <= 0:
+            return f"{mins} minute{'s' if mins != 1 else ''}"
+        return f"{mins} minute{'s' if mins != 1 else ''} {rem} second{'s' if rem != 1 else ''}"
     hours = mins // 60
     mins = mins % 60
-    return f"{hours} h {mins} min"
+    if mins <= 0:
+        return f"{hours} hour{'s' if hours != 1 else ''}"
+    return f"{hours} hour{'s' if hours != 1 else ''} {mins} minute{'s' if mins != 1 else ''}"
+
+
+def _friendly_date(value: str | None) -> str:
+    raw = (value or "")[:10]
+    if not raw or len(raw) < 8:
+        return ""
+    try:
+        from datetime import date
+
+        d = date.fromisoformat(raw)
+        return f"{d.strftime('%b')} {d.day}, {d.year}"
+    except Exception:
+        return raw
 
 
 def _focused_file_answer(files: list[dict], question: str, language: str) -> tuple[str, list[dict]]:
-    """Answer about the remembered file(s) — duration, size, what we know."""
+    """Plain-language answer about the remembered file(s). No tech dump."""
     files = _dedupe_hits(files)
     if not files:
         return "", []
     q = (question or "").lower()
     want_duration = bool(re.search(r"\b(how long|duration|length)\b", q))
-    want_content = bool(re.search(r"\b(content|about|what (is|does)|summarize|summary)\b", q))
+    want_content = bool(re.search(r"\b(content|about|what (is|does)|summarize|summary|kind)\b", q))
     sources = [
         {
             **f,
@@ -1075,35 +1100,52 @@ def _focused_file_answer(files: list[dict], question: str, language: str) -> tup
     lines: list[str] = []
     for f in files[:3]:
         name = f.get("name") or Path(f.get("path") or "").name or "that file"
-        kind = _friendly_kind(f.get("kind"))
-        bits = [f"“{name}” is a {kind}"]
+        kind = (f.get("kind") or "").lower()
+        friendly = _friendly_kind(kind)
         dur = _format_duration(f.get("duration"))
-        if dur:
-            bits.append(f"about {dur} long")
-        elif want_duration and (f.get("kind") or "").lower() == "video":
-            bits.append("duration isn’t stored in the index yet")
         size = _format_bytes(f.get("size")) if f.get("size") else ""
-        if size:
-            bits.append(size)
-        when = (f.get("captured_at") or "")[:10]
-        if when:
-            bits.append(f"dated {when}")
-        lines.append(_sentence_case(", ".join(bits)) + ".")
-        preview = (f.get("preview") or "").strip()
-        if want_content and preview:
-            # Videos: container metadata only (no frame OCR).
-            if (f.get("kind") or "").lower() in {"video", "audio"}:
-                clean = re.sub(r"\s+", " ", preview)[:280]
-                lines.append(f"From the file metadata: {clean}")
+        when = _friendly_date(f.get("captured_at"))
+        folder = _friendly_folder(f.get("path") or "")
+
+        if kind in {"video", "audio"}:
+            # One clear sentence users can read out loud.
+            if dur:
+                lead = f"“{name}” is a short {friendly} — about {dur}."
+            elif want_duration:
+                lead = f"“{name}” is a {friendly}, but Shelf doesn’t know how long it is yet."
             else:
-                summary = _extractive_about_summary(preview, max_sentences=3, max_chars=420)
+                lead = f"“{name}” is a {friendly}."
+            extras = []
+            if size:
+                extras.append(size)
+            if when:
+                extras.append(f"from {when}")
+            if folder:
+                extras.append(f"in your {folder} folder")
+            if extras:
+                lead = lead.rstrip(".") + " (" + ", ".join(extras) + ")."
+            lines.append(lead)
+            if want_content:
+                lines.append(
+                    "Shelf can tell you the length and file details, but it can’t describe "
+                    "what’s happening on screen yet — open the file to watch it."
+                )
+        else:
+            bits = [f"“{name}” is a {friendly}"]
+            if size:
+                bits.append(size)
+            if when:
+                bits.append(f"from {when}")
+            if folder:
+                bits.append(f"in your {folder} folder")
+            lines.append(_sentence_case(", ".join(bits)) + ".")
+            if want_content:
+                preview = (f.get("preview") or "").strip()
+                summary = _extractive_about_summary(preview, max_sentences=3, max_chars=420) if preview else ""
                 if summary:
                     lines.append(summary)
-        elif want_content and (f.get("kind") or "").lower() == "video":
-            lines.append(
-                "Shelf doesn’t watch video frames yet — only container metadata "
-                "(duration, date, filename). Open the file to see the actual footage."
-            )
+                else:
+                    lines.append("Open it below to see what’s inside.")
     if language == "am" and not lines:
         return "ስለዚያ ፋይል ተጨማሪ ዝርዝር አልተገኘም።", sources
     return "\n".join(lines).strip(), sources
