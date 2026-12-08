@@ -56,10 +56,21 @@ else
   echo "MiniLM not bundled — first search needs a Hugging Face cache or re-run vendor_minilm.sh before shipping." > "$DEST/models/README.md"
 fi
 
+# Bundled Ollama for local AI (Linux binary when present).
+mkdir -p "$DEST/vendor/ollama"
+if [[ -x "$ROOT/vendor/ollama/ollama" ]]; then
+  cp -a "$ROOT/vendor/ollama/ollama" "$DEST/vendor/ollama/ollama"
+  chmod +x "$DEST/vendor/ollama/ollama"
+elif [[ -f "$ROOT/vendor/ollama/ollama.exe" ]]; then
+  cp -a "$ROOT/vendor/ollama/ollama.exe" "$DEST/vendor/ollama/ollama.exe"
+fi
+cp -a "$ROOT/vendor/ollama/README.md" "$DEST/vendor/ollama/README.md" 2>/dev/null || true
+
 cp -a "$ROOT/desktop_app.py" "$ROOT/requirements.txt" "$ROOT/README.md" "$ROOT/.env.example" "$DEST/"
 cp -a "$ROOT/START_HERE.txt" "$DEST/" 2>/dev/null || true
 cp -a "$ROOT/scripts/run_shelf.sh" "$ROOT/scripts/run_shelf.bat" "$DEST/scripts/"
 cp -a "$ROOT/scripts/vendor_minilm.sh" "$DEST/scripts/" 2>/dev/null || true
+cp -a "$ROOT/scripts/vendor_ollama.sh" "$DEST/scripts/" 2>/dev/null || true
 cp -a "$ROOT/packaging/Shelf.desktop" "$ROOT/packaging/README.md" "$DEST/packaging/"
 [[ -f "$ROOT/packaging/Shelf.spec" ]] && cp -a "$ROOT/packaging/Shelf.spec" "$DEST/packaging/" || true
 [[ -f "$ROOT/AUDIT.md" ]] && cp -a "$ROOT/AUDIT.md" "$DEST/" || true

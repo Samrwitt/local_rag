@@ -10,6 +10,11 @@ if [[ ! -f models/all-MiniLM-L6-v2/config.json ]]; then
   ./scripts/vendor_minilm.sh
 fi
 
+if [[ ! -x vendor/ollama/ollama ]]; then
+  echo "Vendoring Ollama binary…"
+  ./scripts/vendor_ollama.sh || echo "Warning: no Ollama binary — clients will need to install Ollama once."
+fi
+
 PY="${ROOT}/.venv/bin/python"
 if [[ ! -x "$PY" ]]; then
   python3 -m venv "$ROOT/.venv"
@@ -39,6 +44,16 @@ rm -f "$APP/data/index.sqlite" "$APP/data/index.sqlite-wal" "$APP/data/index.sql
 # Never ship a real .env
 rm -f "$APP/.env" 2>/dev/null || true
 [[ -f "$ROOT/.env.example" ]] && cp -a "$ROOT/.env.example" "$APP/.env.example"
+
+# Bundle Ollama next to the app so Shelf can start local AI without a system install.
+if [[ -x "$ROOT/vendor/ollama/ollama" ]]; then
+  mkdir -p "$APP/vendor/ollama"
+  cp -a "$ROOT/vendor/ollama/ollama" "$APP/vendor/ollama/ollama"
+  chmod +x "$APP/vendor/ollama/ollama"
+  echo "Bundled Ollama → $APP/vendor/ollama/ollama"
+else
+  echo "Warning: vendor/ollama/ollama missing — AI setup will ask clients to install Ollama."
+fi
 
 # Relocatable double-click helpers (work after unzip to any folder).
 cat > "$APP/Shelf.desktop" <<'EOF'

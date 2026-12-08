@@ -57,6 +57,18 @@ Remove-Item -ErrorAction SilentlyContinue (Join-Path $App ".env")
 Copy-Item -Force (Join-Path $Root ".env.example") (Join-Path $App ".env.example")
 Copy-Item -Force (Join-Path $Root "START_HERE.txt") (Join-Path $App "START_HERE.txt")
 
+# Bundle Ollama.exe next to the app when present (sellable one-click).
+$OllamaExe = Join-Path $Root "vendor\ollama\ollama.exe"
+$OllamaVendor = Join-Path $App "vendor\ollama"
+if (Test-Path $OllamaExe) {
+  New-Item -ItemType Directory -Force -Path $OllamaVendor | Out-Null
+  Copy-Item -Force $OllamaExe (Join-Path $OllamaVendor "ollama.exe")
+  Write-Host "Bundled Ollama → $OllamaVendor\ollama.exe"
+} else {
+  Write-Host "Warning: vendor\ollama\ollama.exe missing."
+  Write-Host "  Download Ollama for Windows, then copy ollama.exe to vendor\ollama\ollama.exe and rebuild."
+}
+
 # Shortcut-friendly launcher next to the exe
 @"
 @echo off
