@@ -5,9 +5,9 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-if [[ ! -f models/all-MiniLM-L6-v2/config.json ]]; then
-  echo "Vendoring MiniLM first…"
-  ./scripts/vendor_minilm.sh
+if [[ ! -f models/all-MiniLM-L6-v2-onnx/model.onnx && ! -f models/all-MiniLM-L6-v2-onnx/model.int8.onnx ]]; then
+  echo "Vendoring ONNX MiniLM first…"
+  ./scripts/vendor_minilm_onnx.sh
 fi
 
 if [[ ! -x vendor/ollama/ollama ]]; then
@@ -22,12 +22,11 @@ if [[ ! -x "$PY" ]]; then
 fi
 
 "$PY" -m pip install -q -U pip
-"$PY" -m pip install -q fastapi "uvicorn>=0.27" "pillow>=10" "numpy>=1.26" "watchdog>=4.0" "transformers>=4.40"
-# CPU wheel keeps the stranger app smaller than a CUDA torch build.
-"$PY" -m pip install -q --index-url https://download.pytorch.org/whl/cpu torch
+"$PY" -m pip install -q fastapi "uvicorn>=0.27" "pillow>=10" "numpy>=1.26" "watchdog>=4.0" \
+  "onnxruntime>=1.17" "tokenizers>=0.15"
 "$PY" -m pip install -q pyinstaller
-# Ensure the freeze entry can import the stack before packaging.
-"$PY" -c "import fastapi, uvicorn, torch, transformers, local_rag.server"
+# Ensure the freeze entry can import the stack before packaging (no torch).
+"$PY" -c "import fastapi, uvicorn, onnxruntime, tokenizers, local_rag.server, local_rag.embedder"
 
 "$PY" -m PyInstaller --noconfirm --clean "$ROOT/packaging/Shelf.spec"
 
@@ -44,6 +43,12 @@ rm -f "$APP/data/index.sqlite" "$APP/data/index.sqlite-wal" "$APP/data/index.sql
 # Never ship a real .env
 rm -f "$APP/.env" 2>/dev/null || true
 [[ -f "$ROOT/.env.example" ]] && cp -a "$ROOT/.env.example" "$APP/.env.example"
+
+# Drop builder-only / optional weight files from the frozen tree.
+rm -rf "$APP/_internal/onnx" "$APP/_internal"/onnx-*.dist-info \
+  "$APP/_internal/onnxscript" "$APP/_internal"/onnxscript-*.dist-info 2>/dev/null || true
+# Ship FP32 by default (index-compatible); INT8 stays in source models/ for opt-in rebuilds.
+rm -f "$APP/_internal/models/all-MiniLM-L6-v2-onnx/model.int8.onnx" 2>/dev/null || true
 
 # Bundle Ollama next to the app so Shelf can start local AI without a system install.
 if [[ -x "$ROOT/vendor/ollama/ollama" ]]; then
@@ -88,4 +93,5 @@ rm -f "$ZIP"
 echo "Done."
 echo "  App: $APP"
 echo "  Zip: $ZIP"
+du -sh "$APP" "$ZIP" 2>/dev/null || true
 echo "Double-click Shelf / Run-Shelf.sh / Shelf.desktop (or ./Shelf --browser)."

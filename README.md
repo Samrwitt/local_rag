@@ -28,10 +28,10 @@ python3 desktop_app.py --browser
 # Windows: scripts\run_shelf.bat
 ```
 
-Share zip (strips `.env` + `data/index.sqlite`, vendors MiniLM when present):
+Share zip (strips `.env` + `data/index.sqlite`, vendors ONNX MiniLM when present):
 
 ```bash
-./scripts/vendor_minilm.sh
+./scripts/vendor_minilm_onnx.sh
 ./scripts/build_share_zip.sh
 # → ~/Desktop/Shelf/ and ~/Desktop/Shelf-app.zip
 ```

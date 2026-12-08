@@ -62,6 +62,7 @@ def export(src: Path, dest: Path, *, quantize: bool = True) -> Path:
         return_tensors="pt",
     )
     onnx_path = dest / "model.onnx"
+    # Legacy exporter → single-file ONNX with dynamic batch/seq (no .onnx.data).
     torch.onnx.export(
         model,
         (sample["input_ids"], sample["attention_mask"]),
@@ -73,8 +74,9 @@ def export(src: Path, dest: Path, *, quantize: bool = True) -> Path:
             "attention_mask": {0: "batch", 1: "seq"},
             "sentence_embedding": {0: "batch"},
         },
-        opset_version=14,
+        opset_version=17,
         do_constant_folding=True,
+        dynamo=False,
     )
 
     with torch.no_grad():
@@ -91,7 +93,8 @@ def export(src: Path, dest: Path, *, quantize: bool = True) -> Path:
     if max_diff > 1e-4:
         raise SystemExit(f"ONNX mismatch vs torch: max_diff={max_diff}")
 
-    final = onnx_path
+    # Default runtime = FP32 for near-exact parity with the old torch index.
+    # INT8 is optional (SHELF_EMBED_QUANT=1) for tiny machines.
     if quantize:
         from onnxruntime.quantization import QuantType, quantize_dynamic
 
@@ -101,7 +104,6 @@ def export(src: Path, dest: Path, *, quantize: bool = True) -> Path:
             model_output=str(qpath),
             weight_type=QuantType.QInt8,
         )
-        final = qpath
 
     meta = {
         "base_model": "sentence-transformers/all-MiniLM-L6-v2",
@@ -109,8 +111,8 @@ def export(src: Path, dest: Path, *, quantize: bool = True) -> Path:
         "normalize": True,
         "dim": 384,
         "max_length": 256,
-        "onnx": final.name,
-        "onnx_fp32": "model.onnx",
+        "onnx": "model.onnx",
+        "onnx_int8": "model.int8.onnx",
         "max_diff_vs_torch": max_diff,
     }
     (dest / "onnx_meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
@@ -127,7 +129,7 @@ def export(src: Path, dest: Path, *, quantize: bool = True) -> Path:
         + "\n",
         encoding="utf-8",
     )
-    return final
+    return onnx_path
 
 
 def main() -> int:
@@ -157,7 +159,11 @@ def main() -> int:
         return 1
 
     out = export(args.src, args.dest, quantize=not args.no_quantize)
-    print(f"Exported {out} ({out.stat().st_size / 1e6:.1f} MB)")
+    size = out.stat().st_size
+    data = out.with_suffix(out.suffix + ".data")
+    if data.is_file():
+        size += data.stat().st_size
+    print(f"Exported {out} ({size / 1e6:.1f} MB total)")
     return 0
 
 

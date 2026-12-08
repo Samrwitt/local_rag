@@ -12,11 +12,13 @@ corpus/
 dist/
 build/
 Shelf.app/
-# Vendored weights (created by scripts/vendor_minilm.sh); keep README/.gitkeep
+# Vendored weights (created by vendor/export scripts); keep README
 models/all-MiniLM-L6-v2/
+models/all-MiniLM-L6-v2-onnx/
 models/**/*.safetensors
 models/**/*.bin
 models/**/*.onnx
+models/**/*.onnx.data
 models/**/*.pt
 models/**/*.h5
 # Bundled Ollama binary (keep vendor/ollama/README.md)

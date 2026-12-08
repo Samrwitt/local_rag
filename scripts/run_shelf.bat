@@ -87,24 +87,19 @@ if errorlevel 1 (
     pause
     exit /b 1
   )
-  echo.
-  echo Installing torch + transformers ^(large download^)...
-  "%VPY%" -m pip install torch transformers
-  if errorlevel 1 (
-    echo Warning: torch/transformers install failed.
-    echo The window may open, but search can break until those install.
-    echo [%DATE% %TIME%] torch/transformers failed>> "%LOG%"
-  )
   echo Setup done.
   echo.
 )
 
-if exist "%ROOT%\models\all-MiniLM-L6-v2\config.json" (
-  echo Bundled MiniLM found — search can run offline after packages install.
-  echo [%DATE% %TIME%] Bundled MiniLM OK>> "%LOG%"
+if exist "%ROOT%\models\all-MiniLM-L6-v2-onnx\model.onnx" (
+  echo Bundled ONNX MiniLM found — search can run offline after packages install.
+  echo [%DATE% %TIME%] Bundled ONNX MiniLM OK>> "%LOG%"
+) else if exist "%ROOT%\models\all-MiniLM-L6-v2-onnx\model.int8.onnx" (
+  echo Bundled ONNX MiniLM found — search can run offline after packages install.
+  echo [%DATE% %TIME%] Bundled ONNX MiniLM OK>> "%LOG%"
 ) else (
-  echo Note: models\all-MiniLM-L6-v2 missing — dense search needs a HF cache.
-  echo [%DATE% %TIME%] MiniLM missing>> "%LOG%"
+  echo Note: models\all-MiniLM-L6-v2-onnx missing — run scripts\vendor_minilm_onnx.sh before shipping.
+  echo [%DATE% %TIME%] ONNX MiniLM missing>> "%LOG%"
 )
 
 where ollama >nul 2>&1

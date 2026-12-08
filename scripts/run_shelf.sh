@@ -65,8 +65,6 @@ bootstrap() {
     source "$ROOT/.venv/bin/activate"
     pip install --upgrade pip
     pip install -r "$ROOT/requirements.txt"
-    # Heavy ML stack — try install; app can still start for UI, search needs these.
-    pip install torch transformers || log "Warning: torch/transformers install failed; search may not work until they install."
     py="$ROOT/.venv/bin/python"
     log "Setup done."
   elif [[ -x "$ROOT/.venv/bin/python" ]]; then
@@ -80,10 +78,10 @@ bootstrap() {
     log "Created .env from example — optional: set GEMINI_API_KEY, or use Settings in the app."
   fi
 
-  if [[ ! -f "$ROOT/models/all-MiniLM-L6-v2/config.json" ]]; then
-    log "Note: models/all-MiniLM-L6-v2 missing — dense search needs a HF cache or vendor_minilm.sh."
+  if [[ -f "$ROOT/models/all-MiniLM-L6-v2-onnx/model.onnx" || -f "$ROOT/models/all-MiniLM-L6-v2-onnx/model.int8.onnx" ]]; then
+    log "Bundled ONNX MiniLM found — search can run offline after packages install."
   else
-    log "Bundled MiniLM found — search can run offline after packages install."
+    log "Note: models/all-MiniLM-L6-v2-onnx missing — run scripts/vendor_minilm_onnx.sh before shipping."
   fi
 
   if command -v ollama >/dev/null 2>&1 || [[ -x "$ROOT/vendor/ollama/ollama" ]]; then

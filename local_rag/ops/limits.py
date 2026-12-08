@@ -30,7 +30,7 @@ FOLDER_INDEX_CAP = _optional_int("SHELF_FOLDER_CAP", None)  # unlimited unless s
 CHUNK_BATCH_SIZE = int(os.environ.get("SHELF_CHUNK_BATCH", "64"))
 MAX_CHUNKS = _optional_int("SHELF_MAX_CHUNKS", None)  # None = keep all chunks (batched embed)
 PROCESS_BATCH_SIZE = int(os.environ.get("SHELF_PROCESS_BATCH", "32"))
-EMBED_BATCH_SIZE = int(os.environ.get("SHELF_EMBED_BATCH", "8"))
+EMBED_BATCH_SIZE = int(os.environ.get("SHELF_EMBED_BATCH", "32"))
 PROCESS_WORKERS = max(1, int(os.environ.get("SHELF_PROCESS_WORKERS", "2")))
 PROCESS_TIMEOUT_S = int(os.environ.get("SHELF_PROCESS_TIMEOUT", "180"))
 ENABLE_CLIP_ON_FOLDER = os.environ.get("SHELF_CLIP_ON_FOLDER", "0") == "1"

@@ -13,7 +13,7 @@ Shelf runs **on their computer** and only sees **their** files.
 ## Easiest share: source zip (Python required once)
 
 ```bash
-./scripts/vendor_minilm.sh          # once — bundles MiniLM for offline search
+./scripts/vendor_minilm_onnx.sh      # once — ONNX MiniLM for offline search
 ./scripts/build_share_zip.sh
 ```
 
@@ -22,7 +22,8 @@ Writes:
 - `~/Desktop/Shelf/` — ready folder  
 - `~/Desktop/Shelf-app.zip` — what to send  
 
-First run still needs network for `pip` / torch. Search itself does **not** need Hugging Face if `models/all-MiniLM-L6-v2` is in the zip.
+First run needs network for a small `pip` install (`onnxruntime`, etc. — **no torch**).
+Search works offline when `models/all-MiniLM-L6-v2-onnx` is in the zip.
 
 ## One-click apps (no system Python)
 
@@ -31,7 +32,7 @@ PyInstaller **cannot cross-compile**. Build on each OS.
 ### Linux (this machine)
 
 ```bash
-./scripts/vendor_minilm.sh
+./scripts/vendor_minilm_onnx.sh
 ./scripts/build_linux.sh
 ```
 
@@ -41,7 +42,6 @@ Strangers unzip → double-click `Shelf` or `Shelf.desktop`.
 ### Windows (must run on Windows)
 
 ```powershell
-# After copying a vendored models\all-MiniLM-L6-v2 onto that machine:
 .\scripts\build_windows.ps1
 ```
 
@@ -53,9 +53,10 @@ Strangers unzip → double-click `Shelf.exe` or `Run-Shelf.bat`.
 Shelf expects **Ollama** as the built-in answer engine (not optional in the product story).
 
 1. Put the Ollama binary in `vendor/ollama/` (`ollama` / `ollama.exe`) for one-click builds, **or** tell clients to install from https://ollama.com/download once.
-2. On launch Shelf starts Ollama if needed and pulls `qwen2.5:3b` the first time.
+2. On launch Shelf starts Ollama if needed and pulls the default chat model the first time.
 3. Settings → **Set up / repair AI** re-runs that flow.
-4. Cloud Gemini stays under Advanced only — not the default pitch.
+4. Overview / metadata answers stay extractive (no LLM wait). Deep document questions use Ollama.
+5. Cloud Gemini stays under Advanced only — not the default pitch.
 
 ## Release check
 
@@ -67,3 +68,5 @@ PYTHONPATH=. python3 -m local_rag file-eval
 
 - Trash / clear in the app wipes the search cache only — never their real files.
 - Prefer the build scripts over hand-zipping the project folder.
+- Optional: `SHELF_EMBED_QUANT=1` uses the smaller INT8 ONNX model; default FP32 matches the old torch index.
+- Optional: `SHELF_ENABLE_CLIP=1` turns photo CLIP back on (needs torch — not for the lean beta zip).

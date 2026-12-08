@@ -9,11 +9,11 @@ ZIP="${2:-$HOME/Desktop/Shelf-app.zip}"
 
 echo "Building share package → $DEST"
 
-# Prefer offline MiniLM in the zip (skips HF download for strangers).
-if [[ ! -f "$ROOT/models/all-MiniLM-L6-v2/config.json" ]]; then
-  if [[ -x "$ROOT/scripts/vendor_minilm.sh" ]]; then
-    echo "Vendoring MiniLM into models/…"
-    "$ROOT/scripts/vendor_minilm.sh" || echo "Warning: MiniLM vendor skipped — strangers may need a prior HF cache."
+# Prefer offline ONNX MiniLM in the zip (skips HF/torch for strangers).
+if [[ ! -f "$ROOT/models/all-MiniLM-L6-v2-onnx/model.onnx" && ! -f "$ROOT/models/all-MiniLM-L6-v2-onnx/model.int8.onnx" ]]; then
+  if [[ -x "$ROOT/scripts/vendor_minilm_onnx.sh" ]]; then
+    echo "Vendoring ONNX MiniLM into models/…"
+    "$ROOT/scripts/vendor_minilm_onnx.sh" || echo "Warning: ONNX MiniLM vendor skipped."
   fi
 fi
 
@@ -47,13 +47,13 @@ rsync -a --delete \
   --exclude '*.sqlite' \
   "$ROOT/data/" "$DEST/data/"
 
-# Bundled embedding model (offline search).
-if [[ -f "$ROOT/models/all-MiniLM-L6-v2/config.json" ]]; then
-  rsync -a --delete "$ROOT/models/all-MiniLM-L6-v2/" "$DEST/models/all-MiniLM-L6-v2/"
+# Bundled ONNX embedding model (offline search, no torch).
+mkdir -p "$DEST/models"
+if [[ -f "$ROOT/models/all-MiniLM-L6-v2-onnx/model.onnx" || -f "$ROOT/models/all-MiniLM-L6-v2-onnx/model.int8.onnx" ]]; then
+  rsync -a --delete "$ROOT/models/all-MiniLM-L6-v2-onnx/" "$DEST/models/all-MiniLM-L6-v2-onnx/"
   cp -a "$ROOT/models/README.md" "$DEST/models/README.md" 2>/dev/null || true
 else
-  mkdir -p "$DEST/models"
-  echo "MiniLM not bundled — first search needs a Hugging Face cache or re-run vendor_minilm.sh before shipping." > "$DEST/models/README.md"
+  echo "ONNX MiniLM not bundled — run scripts/vendor_minilm_onnx.sh before shipping." > "$DEST/models/README.md"
 fi
 
 # Bundled Ollama for local AI (Linux binary when present).
@@ -144,10 +144,10 @@ rm -f "$ZIP"
 echo "Done."
 echo "  Folder: $DEST"
 echo "  Zip:    $ZIP"
-if [[ -f "$DEST/models/all-MiniLM-L6-v2/config.json" ]]; then
-  echo "  MiniLM: bundled (offline search OK after pip install)"
+if [[ -f "$DEST/models/all-MiniLM-L6-v2-onnx/model.onnx" || -f "$DEST/models/all-MiniLM-L6-v2-onnx/model.int8.onnx" ]]; then
+  echo "  MiniLM: ONNX bundled (offline search OK after pip install — no torch)"
 else
-  echo "  MiniLM: NOT bundled — run scripts/vendor_minilm.sh before shipping"
+  echo "  MiniLM: NOT bundled — run scripts/vendor_minilm_onnx.sh before shipping"
 fi
 echo "Tell them: unzip → open START_HERE.txt."
 echo "Do NOT ship your .env or data/index.sqlite (this script already strips them)."

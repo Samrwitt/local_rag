@@ -58,4 +58,5 @@ FOR THE PERSON WHO BUILDS THE ZIP
 - Prefer ./scripts/build_linux.sh or scripts\build_windows.ps1
 - For a sellable one-click build, copy the Ollama binary into vendor/ollama/
 - Always use the share/build scripts (never ship .env or data/index.sqlite)
-- Run scripts/vendor_minilm.sh so models/ ships offline search weights
+- Run scripts/vendor_minilm_onnx.sh so models/ ships offline ONNX search weights
+  (no torch in the app — faster install and smaller freeze)

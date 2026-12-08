@@ -19,10 +19,11 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Vendor MiniLM (offline search weights)
+      - name: Vendor ONNX MiniLM (offline search weights)
         shell: bash
         run: |
-          python -m pip install -q huggingface_hub
+          python -m pip install -q huggingface_hub onnxruntime onnx tokenizers "transformers>=4.40"
+          python -m pip install -q --index-url https://download.pytorch.org/whl/cpu torch
           python - <<'PY'
           from pathlib import Path
           from huggingface_hub import snapshot_download
@@ -36,6 +37,8 @@ jobs:
           assert (dest / "config.json").is_file(), "MiniLM vendor failed"
           print("vendored", dest.resolve())
           PY
+          python scripts/export_minilm_onnx.py
+          test -f models/all-MiniLM-L6-v2-onnx/model.onnx
 
       - name: Build Shelf.exe
         shell: pwsh

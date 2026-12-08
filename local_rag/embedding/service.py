@@ -11,7 +11,7 @@ from local_rag.embedder import embed_texts as _embed_texts
 from local_rag.processing.models import FileRecord
 
 
-def embed_texts(texts: list[str], batch_size: int = 8) -> np.ndarray:
+def embed_texts(texts: list[str], batch_size: int = 32) -> np.ndarray:
     return _embed_texts(texts, batch_size=batch_size)
 
 

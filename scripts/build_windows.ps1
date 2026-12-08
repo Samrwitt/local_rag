@@ -11,11 +11,15 @@ $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 Set-Location $Root
 
-$Minilm = Join-Path $Root "models\all-MiniLM-L6-v2\config.json"
-if (-not (Test-Path $Minilm)) {
-  Write-Host "MiniLM missing — downloading sentence-transformers/all-MiniLM-L6-v2…"
-  & python -m pip install -q huggingface_hub
-  & python -c @"
+$Onnx = Join-Path $Root "models\all-MiniLM-L6-v2-onnx\model.onnx"
+$OnnxInt8 = Join-Path $Root "models\all-MiniLM-L6-v2-onnx\model.int8.onnx"
+if (-not ((Test-Path $Onnx) -or (Test-Path $OnnxInt8))) {
+  Write-Host "ONNX MiniLM missing — exporting from Hugging Face snapshot…"
+  & python -m pip install -q huggingface_hub onnxruntime onnx tokenizers "transformers>=4.40"
+  & python -m pip install -q --index-url https://download.pytorch.org/whl/cpu torch
+  $Legacy = Join-Path $Root "models\all-MiniLM-L6-v2\config.json"
+  if (-not (Test-Path $Legacy)) {
+    & python -c @"
 from pathlib import Path
 from huggingface_hub import snapshot_download
 dest = Path(r'$Root') / 'models' / 'all-MiniLM-L6-v2'
@@ -24,8 +28,10 @@ snapshot_download('sentence-transformers/all-MiniLM-L6-v2', local_dir=str(dest),
 assert (dest / 'config.json').is_file()
 print('vendored', dest)
 "@
-  if (-not (Test-Path $Minilm)) {
-    Write-Error "Could not vendor MiniLM into models\all-MiniLM-L6-v2"
+  }
+  & python (Join-Path $Root "scripts\export_minilm_onnx.py")
+  if (-not ((Test-Path $Onnx) -or (Test-Path $OnnxInt8))) {
+    Write-Error "Could not export ONNX MiniLM into models\all-MiniLM-L6-v2-onnx"
   }
 }
 
@@ -36,12 +42,11 @@ if (-not (Test-Path $Py)) {
 }
 
 & $Py -m pip install -q -U pip
-& $Py -m pip install -q fastapi "uvicorn>=0.27" "pillow>=10" "numpy>=1.26" "watchdog>=4.0" "transformers>=4.40"
-# CPU wheel keeps the stranger app smaller than a CUDA torch build.
-& $Py -m pip install -q --index-url https://download.pytorch.org/whl/cpu torch
+& $Py -m pip install -q fastapi "uvicorn>=0.27" "pillow>=10" "numpy>=1.26" "watchdog>=4.0" `
+  "onnxruntime>=1.17" "tokenizers>=0.15"
 & $Py -m pip install -q pyinstaller
 $env:PYTHONPATH = $Root
-& $Py -c "import fastapi, uvicorn, torch, transformers, local_rag.server"
+& $Py -c "import fastapi, uvicorn, onnxruntime, tokenizers, local_rag.server, local_rag.embedder"
 & $Py -m PyInstaller --noconfirm --clean (Join-Path $Root "packaging\Shelf.spec")
 
 $App = Join-Path $Root "dist\Shelf"

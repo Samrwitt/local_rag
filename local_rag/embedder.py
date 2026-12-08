@@ -26,14 +26,26 @@ _max_length = 256
 
 
 def _pick_onnx(folder: Path) -> Path:
+    """Prefer FP32 for retrieval quality; INT8 when SHELF_EMBED_QUANT=1."""
+    want_int8 = os.environ.get("SHELF_EMBED_QUANT", "0").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+    meta_preferred = None
     meta = folder / "onnx_meta.json"
-    preferred = None
     if meta.is_file():
         try:
-            preferred = json.loads(meta.read_text(encoding="utf-8")).get("onnx")
+            meta_preferred = json.loads(meta.read_text(encoding="utf-8")).get("onnx")
         except Exception:
-            preferred = None
-    for name in (preferred, "model.int8.onnx", "model.onnx"):
+            meta_preferred = None
+    order = (
+        ("model.int8.onnx", meta_preferred, "model.onnx")
+        if want_int8
+        else (meta_preferred, "model.onnx", "model.int8.onnx")
+    )
+    for name in order:
         if not name:
             continue
         path = folder / name

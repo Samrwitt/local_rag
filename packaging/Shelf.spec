@@ -18,20 +18,24 @@ datas = [
     (str(ROOT / ".env.example"), "."),
     (str(ROOT / "START_HERE.txt"), "."),
 ]
-minilm = ROOT / "models" / "all-MiniLM-L6-v2"
-if (minilm / "config.json").is_file():
-    datas.append((str(minilm), "models/all-MiniLM-L6-v2"))
+# Prefer light ONNX MiniLM; fall back to legacy HF folder if export missing.
+onnx = ROOT / "models" / "all-MiniLM-L6-v2-onnx"
+legacy = ROOT / "models" / "all-MiniLM-L6-v2"
+if (onnx / "model.onnx").is_file() or (onnx / "model.int8.onnx").is_file():
+    datas.append((str(onnx), "models/all-MiniLM-L6-v2-onnx"))
+elif (legacy / "config.json").is_file():
+    datas.append((str(legacy), "models/all-MiniLM-L6-v2"))
 
 hiddenimports = list(collect_submodules("local_rag"))
 binaries = []
-for pkg in ("uvicorn", "fastapi", "starlette", "transformers", "torch", "PIL", "numpy"):
+for pkg in ("uvicorn", "fastapi", "starlette", "onnxruntime", "tokenizers", "PIL", "numpy"):
     try:
         pkg_datas, pkg_binaries, pkg_hidden = collect_all(pkg)
-        datas += pkg_datas
-        binaries += pkg_binaries
-        hiddenimports += pkg_hidden
     except Exception:
-        hiddenimports.append(pkg)
+        pkg_datas, pkg_binaries, pkg_hidden = [], [], [pkg]
+    datas += pkg_datas
+    binaries += pkg_binaries
+    hiddenimports += pkg_hidden
 
 hiddenimports += [
     "uvicorn.logging",
@@ -56,7 +60,18 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=[],
+    excludes=[
+        "torch",
+        "torchvision",
+        "torchaudio",
+        "transformers",
+        "tensorflow",
+        "jax",
+        "jaxlib",
+        "onnx",  # export-only
+        "onnxscript",
+        "pytest",
+    ],
     win_no_prefer_redirects=False,
     win_private_assemblies=False,
     cipher=block_cipher,
