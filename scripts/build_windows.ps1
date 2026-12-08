@@ -1,6 +1,11 @@
 # Build a Windows one-click onedir app (PyInstaller). Must run on Windows.
 # Usage (from repo root, in PowerShell):
 #   .\scripts\build_windows.ps1
+#   .\scripts\build_windows.ps1 -OutZip C:\temp\Shelf-windows.zip
+
+param(
+  [string]$OutZip = ""
+)
 
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
@@ -8,9 +13,20 @@ Set-Location $Root
 
 $Minilm = Join-Path $Root "models\all-MiniLM-L6-v2\config.json"
 if (-not (Test-Path $Minilm)) {
-  Write-Host "MiniLM not vendored. On a machine with the HF cache, run scripts/vendor_minilm.sh first,"
-  Write-Host "or copy models/all-MiniLM-L6-v2 into this repo before building."
-  exit 1
+  Write-Host "MiniLM missing — downloading sentence-transformers/all-MiniLM-L6-v2…"
+  & python -m pip install -q huggingface_hub
+  & python -c @"
+from pathlib import Path
+from huggingface_hub import snapshot_download
+dest = Path(r'$Root') / 'models' / 'all-MiniLM-L6-v2'
+dest.mkdir(parents=True, exist_ok=True)
+snapshot_download('sentence-transformers/all-MiniLM-L6-v2', local_dir=str(dest), local_dir_use_symlinks=False)
+assert (dest / 'config.json').is_file()
+print('vendored', dest)
+"@
+  if (-not (Test-Path $Minilm)) {
+    Write-Error "Could not vendor MiniLM into models\all-MiniLM-L6-v2"
+  }
 }
 
 $Py = Join-Path $Root ".venv\Scripts\python.exe"
@@ -24,6 +40,7 @@ if (-not (Test-Path $Py)) {
 # CPU wheel keeps the stranger app smaller than a CUDA torch build.
 & $Py -m pip install -q --index-url https://download.pytorch.org/whl/cpu torch
 & $Py -m pip install -q pyinstaller
+$env:PYTHONPATH = $Root
 & $Py -c "import fastapi, uvicorn, torch, transformers, local_rag.server"
 & $Py -m PyInstaller --noconfirm --clean (Join-Path $Root "packaging\Shelf.spec")
 
@@ -47,7 +64,15 @@ cd /d "%~dp0"
 start "" "%~dp0Shelf.exe" --browser
 "@ | Set-Content -Encoding ASCII (Join-Path $App "Run-Shelf.bat")
 
-$Zip = Join-Path ([Environment]::GetFolderPath("Desktop")) "Shelf-windows.zip"
+if ([string]::IsNullOrWhiteSpace($OutZip)) {
+  $Zip = Join-Path ([Environment]::GetFolderPath("Desktop")) "Shelf-windows.zip"
+} else {
+  $Zip = $OutZip
+}
+$zipDir = Split-Path -Parent $Zip
+if ($zipDir -and -not (Test-Path $zipDir)) {
+  New-Item -ItemType Directory -Force -Path $zipDir | Out-Null
+}
 if (Test-Path $Zip) { Remove-Item $Zip }
 Compress-Archive -Path $App -DestinationPath $Zip
 
