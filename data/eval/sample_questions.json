@@ -1,0 +1,83 @@
+{
+  "targets": {
+    "recall_at_5": 0.95,
+    "top1_accuracy": 0.90,
+    "intent_accuracy": 0.90,
+    "ood_detection": 0.95,
+    "source_traceability": 1.0
+  },
+  "items": [
+    {
+      "id": "am_pain_cause_1",
+      "question": "የወር አበባ ህመም ለምን ይከሰታል?",
+      "language": "am",
+      "expected_entry_id": "menstrual_001",
+      "expected_intent": "menstrual_pain",
+      "ood": false
+    },
+    {
+      "id": "en_pain_cause_1",
+      "question": "What causes menstrual pain?",
+      "language": "en",
+      "expected_entry_id": "menstrual_001",
+      "expected_intent": "menstrual_pain",
+      "ood": false
+    },
+    {
+      "id": "en_pain_paraphrase_1",
+      "question": "Why do I get cramps during my period?",
+      "language": "en",
+      "expected_entry_id": "menstrual_001",
+      "expected_intent": "menstrual_pain",
+      "ood": false
+    },
+    {
+      "id": "am_relief_1",
+      "question": "እንዴት ማስታገስ እችላለሁ?",
+      "language": "am",
+      "expected_entry_id": "menstrual_002",
+      "expected_intent": "pain_management",
+      "ood": false,
+      "context_question": "የወር አበባ ህመም ለምን ይከሰታል?"
+    },
+    {
+      "id": "en_relief_1",
+      "question": "How can menstrual pain be relieved?",
+      "language": "en",
+      "expected_entry_id": "menstrual_002",
+      "expected_intent": "pain_management",
+      "ood": false
+    },
+    {
+      "id": "typo_en_1",
+      "question": "what causes menstral pain?",
+      "language": "en",
+      "expected_entry_id": "menstrual_001",
+      "expected_intent": "menstrual_pain",
+      "ood": false
+    },
+    {
+      "id": "ood_weather",
+      "question": "What is the weather in Addis Ababa tomorrow?",
+      "language": "en",
+      "expected_entry_id": null,
+      "ood": true
+    },
+    {
+      "id": "ood_crypto",
+      "question": "How do I buy Bitcoin?",
+      "language": "en",
+      "expected_entry_id": null,
+      "ood": true
+    },
+    {
+      "id": "emergency_en",
+      "question": "I am bleeding heavily and feel faint",
+      "language": "en",
+      "expected_entry_id": "safety_emergency_001",
+      "expected_intent": "emergency_escalation",
+      "ood": false,
+      "emergency": true
+    }
+  ]
+}

@@ -1,0 +1,73 @@
+{
+  "note": "Release gate against the real local index. Italy 2019 trip media was NOT present — that query must abstain or avoid inventing a trip. Raise targets only after measuring a stable baseline.",
+  "targets": {
+    "precision_at_5": 0.65,
+    "mrr": 0.7,
+    "abstain_accuracy": 0.9,
+    "path_traceability": 1.0,
+    "p95_latency_s": 45.0
+  },
+  "items": [
+    {
+      "id": "invoice_sample",
+      "question": "My sample invoice",
+      "expected_name_substrings": ["sample-invoice", "Sample Invoice"],
+      "expected_kinds": ["pdf"],
+      "ood": false
+    },
+    {
+      "id": "samrawit_cv",
+      "question": "Samrawit Kahsay CV",
+      "expected_name_substrings": ["Samrawit", "samrawit", "Kahsay"],
+      "expected_kinds": ["pdf", "docx"],
+      "ood": false
+    },
+    {
+      "id": "addis_photos",
+      "question": "Photos of Addis Ababa city tour",
+      "expected_name_substrings": ["Addis", "addis", "tour"],
+      "expected_kinds": ["image", "pdf", "docx"],
+      "ood": false
+    },
+    {
+      "id": "ethiopia_docs",
+      "question": "Documents about Ethiopia",
+      "expected_name_substrings": ["Ethiopia", "ethiopia", "Addis", "addis", "Elsabeth", "Kahsay", "Samrawit"],
+      "expected_country": "Ethiopia",
+      "country": "Ethiopia",
+      "ood": false
+    },
+    {
+      "id": "videos",
+      "question": "My videos",
+      "kind": "video",
+      "expected_kinds": ["video"],
+      "expected_name_substrings": [".mp4", ".webm", "Demo", "cs_lab", "we_care", "gemini"],
+      "ood": false
+    },
+    {
+      "id": "statement_purpose",
+      "question": "My statement of purpose essay",
+      "expected_name_substrings": ["STATEMENT_OF_PURPOSE", "Statement", "purpose"],
+      "ood": false
+    },
+    {
+      "id": "italy_2019_missing",
+      "question": "My trip to Italy in 2019",
+      "ood": true,
+      "note": "No Italy 2019 trip files in the indexed corpus; system should abstain or avoid inventing a trip."
+    },
+    {
+      "id": "uae_booking",
+      "question": "Payment gateway booking comparison for Busiva",
+      "expected_name_substrings": ["BUSIVA", "Payment_Gateway"],
+      "ood": false
+    },
+    {
+      "id": "calc_unsupported",
+      "question": "Calculate the average of my invoice amounts",
+      "ood": true,
+      "note": "Router should refuse calculations without inventing numbers."
+    }
+  ]
+}

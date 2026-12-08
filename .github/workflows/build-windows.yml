@@ -19,6 +19,16 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Ensure curated data folders exist
+        shell: bash
+        run: |
+          mkdir -p data/kb data/eval
+          # Repo should ship these; create empty placeholders only if missing.
+          test -f data/kb/curated_qa.json || echo '[]' > data/kb/curated_qa.json
+          test -f data/kb/synonyms.json || echo '{}' > data/kb/synonyms.json
+          test -f data/eval/sample_questions.json || echo '[]' > data/eval/sample_questions.json
+          ls -la data/kb data/eval
+
       - name: Vendor ONNX MiniLM (offline search weights)
         shell: bash
         run: |

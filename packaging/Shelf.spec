@@ -11,13 +11,24 @@ block_cipher = None
 # SPECPATH is packaging/ when this file lives at packaging/Shelf.spec
 ROOT = Path(SPECPATH).resolve().parent
 
-datas = [
-    (str(ROOT / "static"), "static"),
-    (str(ROOT / "data" / "kb"), "data/kb"),
-    (str(ROOT / "data" / "eval"), "data/eval"),
-    (str(ROOT / ".env.example"), "."),
-    (str(ROOT / "START_HERE.txt"), "."),
-]
+
+def _add_dir(datas_list, src: Path, dest: str) -> None:
+    if src.is_dir():
+        datas_list.append((str(src), dest))
+
+
+def _add_file(datas_list, src: Path, dest: str) -> None:
+    if src.is_file():
+        datas_list.append((str(src), dest))
+
+
+datas = []
+_add_dir(datas, ROOT / "static", "static")
+_add_dir(datas, ROOT / "data" / "kb", "data/kb")
+_add_dir(datas, ROOT / "data" / "eval", "data/eval")
+_add_file(datas, ROOT / ".env.example", ".")
+_add_file(datas, ROOT / "START_HERE.txt", ".")
+
 # Prefer light ONNX MiniLM; fall back to legacy HF folder if export missing.
 onnx = ROOT / "models" / "all-MiniLM-L6-v2-onnx"
 legacy = ROOT / "models" / "all-MiniLM-L6-v2"

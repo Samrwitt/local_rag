@@ -2,7 +2,18 @@ __pycache__/
 *.py[cod]
 .venv/
 venv/
-data/
+# Keep curated KB/eval in git; ignore personal indexes and logs.
+data/*
+!data/kb/
+!data/kb/**
+!data/eval/
+!data/eval/**
+!data/.gitkeep
+data/**/*.sqlite
+data/**/*.sqlite-*
+data/**/shelf-launch.log
+data/config/
+data/selected_files.txt
 corpus/
 *.sqlite
 .DS_Store

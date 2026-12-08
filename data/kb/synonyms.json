@@ -1,0 +1,8 @@
+{
+  "cramps": ["period pain", "menstrual pain", "dysmenorrhea"],
+  "period": ["menstrual", "menses", "ወር አበባ"],
+  "pain": ["ache", "cramp", "ህመም"],
+  "relieve": ["ease", "reduce", "help", "ማስታገስ", "ማርገብ"],
+  "መንስኤ": ["cause", "why"],
+  "ህመም": ["pain", "cramps"]
+}
