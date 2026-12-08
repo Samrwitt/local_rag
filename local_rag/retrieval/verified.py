@@ -300,16 +300,41 @@ def _kb_candidates(prepared, k: int) -> tuple[list[tuple[str, float]], list[tupl
     return dense_ranking, lexical_ranking, meta_by_id
 
 
+def _file_dedupe_key(hit: dict) -> str:
+    """Stable key so the same video isn't listed twice under slightly different paths."""
+    path = (hit.get("path") or "").strip()
+    if path:
+        try:
+            return str(Path(path).resolve()).lower()
+        except Exception:
+            return path.lower()
+    name = (hit.get("name") or "").strip().lower()
+    size = hit.get("size")
+    return f"{name}::{size}" if name else str(hit.get("id") or hit.get("entry_id") or id(hit))
+
+
+def _dedupe_hits(hits: list[dict]) -> list[dict]:
+    out: list[dict] = []
+    seen: set[str] = set()
+    for hit in hits:
+        key = _file_dedupe_key(hit)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(hit)
+    return out
+
+
 def _diversify_by_file(hits: list[dict], k: int) -> list[dict]:
     """Prefer one strong chunk per file so trip queries surface mixed media."""
     primary: list[dict] = []
-    seen = set()
+    seen: set[str] = set()
     rest: list[dict] = []
     for hit in hits:
-        path = hit.get("path") or hit.get("entry_id") or hit.get("id")
-        if path and path not in seen:
+        key = _file_dedupe_key(hit)
+        if key and key not in seen:
             primary.append(hit)
-            seen.add(path)
+            seen.add(key)
         else:
             rest.append(hit)
         if len(primary) >= k:
@@ -390,6 +415,9 @@ def _wants_file_metadata(question: str) -> bool:
         r"\bdates?\b.+\b(on|of|for)\b.+\b(photos?|files?|images?|videos?)\b",
         r"\b(how big|file sizes?|how large|disk space)\b",
         r"\b(sizes?|duration|lengths?)\b.+\b(files?|photos?|videos?|clips?)\b",
+        r"\bhow long\b",
+        r"\b(duration|length)\b.+\b(video|clip|file|it|this|that)?\b",
+        r"\b(video|clip)\b.+\b(how long|duration|length)\b",
         r"\b(device|camera|location|gps|country|city)\b.+\b(files?|photos?|images?)\b",
         r"\b(where|which (country|city|place))\b.+\b(photos?|files?|taken)\b",
         r"\b(scene tags?|visual tags?|ocr)\b",
@@ -674,11 +702,25 @@ def _chat_overview_answer(files: list[dict], language: str) -> tuple[str, list[d
         if not tags:
             continue
         for raw in re.split(r"[,;|/]+", tags):
-            tag = raw.strip().lower()
+            # Strip "people (36%)" → "people" so themes don't duplicate with %.
+            tag = re.sub(r"\s*\(\d{1,3}%?\)\s*$", "", raw.strip().lower()).strip()
+            tag = re.sub(r"\s+", " ", tag)
             if len(tag) < 3:
                 continue
             tag_counts[tag] = tag_counts.get(tag, 0) + 1
-    top_tags = [t for t, _ in sorted(tag_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:6]]
+    top_tags = [t for t, _ in sorted(tag_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:4]]
+
+    # Filename cues often beat noisy CLIP tags for "what is this folder about?".
+    name_blob = " ".join((f.get("name") or "") for f in files).lower()
+    focus_hints: list[str] = []
+    if re.search(r"grayscale|contrast|bit[_\s-]?plane|image[_\s-]?process", name_blob):
+        focus_hints.append("image-processing demos (filters / grayscale / contrast)")
+    if re.search(r"\bmessi\b", name_blob):
+        focus_hints.append("Messi photo experiments")
+    if any((f.get("name") or "").lower().endswith(".py") for f in files):
+        focus_hints.append("Python scripts")
+    if by_kind.get("video"):
+        focus_hints.append("a short demo video")
 
     if language == "am":
         lines = [f"በዚህ ውይይት {total} ፋይሎች አሉ ({', '.join(kind_bits)})."]
@@ -689,6 +731,8 @@ def _chat_overview_answer(files: list[dict], language: str) -> tuple[str, list[d
             + "."
         ]
         about_bits = []
+        if focus_hints:
+            about_bits.append("focused on " + "; ".join(focus_hints[:3]))
         if places:
             about_bits.append("places like " + "; ".join(places[:4]))
         if dates:
@@ -696,10 +740,12 @@ def _chat_overview_answer(files: list[dict], language: str) -> tuple[str, list[d
                 about_bits.append(f"dated around {dates[0]}")
             else:
                 about_bits.append(f"spanning {dates[0]} → {dates[-1]}")
-        if top_tags:
+        if top_tags and not focus_hints:
             about_bits.append("visual themes: " + ", ".join(top_tags))
+        elif top_tags and focus_hints:
+            about_bits.append("also tagged: " + ", ".join(top_tags[:3]))
         if about_bits:
-            lines.append("Roughly, it’s about " + "; ".join(about_bits) + ".")
+            lines.append("Roughly, it’s " + "; ".join(about_bits) + ".")
         lines.append("Here’s a sample of what’s here:")
 
     # Prefer a diverse sample across kinds; skip duplicate display names.
@@ -991,6 +1037,78 @@ def _content_file_answer(question: str, hits: list[dict], language: str) -> str:
     return "\n".join(lines).strip()
 
 
+def _format_duration(seconds: float | int | None) -> str:
+    try:
+        sec = float(seconds)
+    except (TypeError, ValueError):
+        return ""
+    if sec <= 0:
+        return ""
+    if sec < 60:
+        return f"{sec:.1f} seconds"
+    mins = int(sec // 60)
+    rem = sec - mins * 60
+    if mins < 60:
+        return f"{mins} min {rem:.0f} sec" if rem >= 1 else f"{mins} min"
+    hours = mins // 60
+    mins = mins % 60
+    return f"{hours} h {mins} min"
+
+
+def _focused_file_answer(files: list[dict], question: str, language: str) -> tuple[str, list[dict]]:
+    """Answer about the remembered file(s) — duration, size, what we know."""
+    files = _dedupe_hits(files)
+    if not files:
+        return "", []
+    q = (question or "").lower()
+    want_duration = bool(re.search(r"\b(how long|duration|length)\b", q))
+    want_content = bool(re.search(r"\b(content|about|what (is|does)|summarize|summary)\b", q))
+    sources = [
+        {
+            **f,
+            "source_type": "document",
+            "text": f.get("preview") or f"File: {f.get('name')}",
+            "score": 1.0,
+        }
+        for f in files[:5]
+    ]
+    lines: list[str] = []
+    for f in files[:3]:
+        name = f.get("name") or Path(f.get("path") or "").name or "that file"
+        kind = _friendly_kind(f.get("kind"))
+        bits = [f"“{name}” is a {kind}"]
+        dur = _format_duration(f.get("duration"))
+        if dur:
+            bits.append(f"about {dur} long")
+        elif want_duration and (f.get("kind") or "").lower() == "video":
+            bits.append("duration isn’t stored in the index yet")
+        size = _format_bytes(f.get("size")) if f.get("size") else ""
+        if size:
+            bits.append(size)
+        when = (f.get("captured_at") or "")[:10]
+        if when:
+            bits.append(f"dated {when}")
+        lines.append(_sentence_case(", ".join(bits)) + ".")
+        preview = (f.get("preview") or "").strip()
+        if want_content and preview:
+            # Videos: container metadata only (no frame OCR).
+            if (f.get("kind") or "").lower() in {"video", "audio"}:
+                clean = re.sub(r"\s+", " ", preview)[:280]
+                lines.append(f"From the file metadata: {clean}")
+            else:
+                summary = _extractive_about_summary(preview, max_sentences=3, max_chars=420)
+                if summary:
+                    lines.append(summary)
+        elif want_content and (f.get("kind") or "").lower() == "video":
+            lines.append(
+                "Shelf doesn’t watch video frames yet — only container metadata "
+                "(duration, date, filename). Open the file to see the actual footage."
+            )
+    if language == "am" and not lines:
+        return "ስለዚያ ፋይል ተጨማሪ ዝርዝር አልተገኘም።", sources
+    return "\n".join(lines).strip(), sources
+
+
 def _template_file_answer(question: str, hits: list[dict], language: str) -> str:
     if not hits:
         return (
@@ -999,7 +1117,7 @@ def _template_file_answer(question: str, hits: list[dict], language: str) -> str
             if language != "am"
             else "ተመሳሳይ ፋይል አላገኘሁም። ሌላ ቃል ይሞክሩ ወይም ለዚህ ውይይት ተጨማሪ ፋይሎች ያክሉ።"
         )
-    shown = hits[:5]
+    shown = _dedupe_hits(hits)[:5]
     n = len(shown)
     if language == "am":
         lines = [f"እነዚህን {n} ፋይሎች አገኘሁ።"]
@@ -1129,9 +1247,65 @@ def retrieve_verified(
         if allowed_paths is not None:
             scoped_files = [f for f in scoped_files if f.get("path") in allowed_paths]
 
+    # Follow-up about the last mentioned file(s) — keep context across turns.
+    focus_paths = list(resolved.get("focus_paths") or session.focus_paths or [])
+    if resolved.get("used_context") and focus_paths and scoped_files is not None:
+        focus_set = {p.lower() for p in focus_paths}
+        focus_files = [
+            f
+            for f in scoped_files
+            if (f.get("path") or "").lower() in focus_set
+            or (f.get("name") or "") in set(session.focus_names)
+        ]
+        focus_files = _dedupe_hits(focus_files)
+        if focus_files:
+            focus_answer, focus_sources = _focused_file_answer(
+                focus_files, resolved["resolved_question"] or question, prepared.language
+            )
+            if focus_answer:
+                conversation.remember(
+                    session,
+                    intent=resolved.get("intent") or "file_followup",
+                    category=None,
+                    entry_id=None,
+                    language=prepared.language,
+                    question=question,
+                    answer_preview=focus_answer,
+                    sources=focus_sources,
+                )
+                return {
+                    "question": question,
+                    "resolved_question": resolved["resolved_question"],
+                    "answer": focus_answer,
+                    "sources": focus_sources,
+                    "abstained": False,
+                    "confidence": 0.93,
+                    "language": prepared.language,
+                    "intent": resolved.get("intent") or "file_followup",
+                    "session_id": session.session_id,
+                    "chat_id": chat_id or session.session_id,
+                    "llm_used": False,
+                    "stages": {
+                        "conversation": resolved,
+                        "file_followup": True,
+                        "focus_paths": focus_paths,
+                    },
+                }
+
     # Metadata / properties / dates / sizes from structured index fields.
     if _wants_file_metadata(resolved["resolved_question"] or question):
         files = scoped_files if scoped_files is not None else store.list_files()
+        # If we already have a focused file, answer about that — not the whole chat.
+        if focus_paths:
+            focus_set = {p.lower() for p in focus_paths}
+            focused = [
+                f
+                for f in files
+                if (f.get("path") or "").lower() in focus_set
+                or (f.get("name") or "") in set(session.focus_names)
+            ]
+            if focused:
+                files = _dedupe_hits(focused)
         meta_answer, meta_sources = _chat_metadata_answer(
             files, resolved["resolved_question"] or question, prepared.language
         )
@@ -1143,6 +1317,7 @@ def retrieve_verified(
             language=prepared.language,
             question=question,
             answer_preview=meta_answer,
+            sources=meta_sources,
         )
         return {
             "question": question,
@@ -1160,7 +1335,10 @@ def retrieve_verified(
         }
 
     # "What's in this folder / general contents" → inventory of chat files.
-    if _wants_chat_overview(resolved["resolved_question"] or question):
+    # Don't steal follow-ups that already resolved to a focused file.
+    if _wants_chat_overview(resolved["resolved_question"] or question) and not resolved.get(
+        "used_context"
+    ):
         scoped = scoped_files if scoped_files is not None else store.list_files()
         overview, overview_sources = _chat_overview_answer(scoped, prepared.language)
         conversation.remember(
@@ -1171,6 +1349,7 @@ def retrieve_verified(
             language=prepared.language,
             question=question,
             answer_preview=overview,
+            sources=overview_sources,
         )
         return {
             "question": question,
@@ -1553,6 +1732,8 @@ def retrieve_verified(
             (not picked or all((h.get("kind") or "").lower() in {"image", "video", "audio"} for h in picked))
             and scoped_files is not None
             and _chat_is_photo_heavy(scoped_files)
+            and not resolved.get("used_context")
+            and not focus_paths
         ):
             overview, overview_sources = _chat_overview_answer(scoped_files, prepared.language)
             conversation.remember(
@@ -1579,12 +1760,47 @@ def retrieve_verified(
                 "stages": {**stages, "chat_overview": True, "content_to_overview": True},
             }
         pool = picked or pool
-    sources = pool[:k] if pool else []
+        # Focused media follow-up: describe the remembered file instead of overview.
+        if (
+            focus_paths
+            and pool
+            and all((h.get("kind") or "").lower() in {"image", "video", "audio"} for h in pool[:3])
+        ):
+            focus_answer, focus_sources = _focused_file_answer(
+                pool[:3], resolved["resolved_question"] or question, prepared.language
+            )
+            if focus_answer:
+                conversation.remember(
+                    session,
+                    intent="file_followup",
+                    category=None,
+                    entry_id=None,
+                    language=prepared.language,
+                    question=question,
+                    answer_preview=focus_answer,
+                    sources=focus_sources,
+                )
+                return {
+                    "question": question,
+                    "resolved_question": resolved["resolved_question"],
+                    "answer": focus_answer,
+                    "sources": focus_sources,
+                    "abstained": False,
+                    "confidence": 0.9,
+                    "language": prepared.language,
+                    "intent": "file_followup",
+                    "session_id": session.session_id,
+                    "chat_id": chat_id or session.session_id,
+                    "llm_used": False,
+                    "stages": {**stages, "file_followup": True, "media_focus": True},
+                }
+    sources = _dedupe_hits(pool[:k] if pool else [])
     sources = attach_explanations(resolved["resolved_question"], sources)
     if fileish and sources and not content_q:
         sources = expand_with_relations(sources, limit_extra=3)
         sources = attach_explanations(resolved["resolved_question"], sources)
         sources = _diversify_by_file(sources, max(k + 3, k))
+        sources = _dedupe_hits(sources)
 
     answer_intent = resolved.get("intent")
     if validation.ok and pool:
@@ -1615,6 +1831,7 @@ def retrieve_verified(
                 language=prepared.language,
                 question=question,
                 answer_preview=answer,
+                sources=sources or pool,
             )
         else:
             answer = confidence.pick_answer_text(best, prepared.language)
@@ -1627,6 +1844,7 @@ def retrieve_verified(
                 language=prepared.language,
                 question=question,
                 answer_preview=answer,
+                sources=sources or pool,
             )
     else:
         answer = (
