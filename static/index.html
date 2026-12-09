@@ -1087,6 +1087,49 @@
       transition: width 0.25s ease;
     }
     body.first-run-active .shell { visibility: hidden; pointer-events: none; }
+    /* After chat_ready, shell is usable while indexing continues. */
+    body.first-run-active.chat-unlocked .shell {
+      visibility: visible;
+      pointer-events: auto;
+    }
+    body.first-run-active.chat-unlocked .first-run { display: none !important; }
+    .index-status {
+      display: none;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 8px 12px;
+      margin: 0 0 8px;
+      border-radius: 12px;
+      background: var(--accent-soft);
+      color: var(--ink);
+      font-size: 0.86rem;
+      border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
+    }
+    .index-status.visible { display: flex; }
+    .index-status .idx-bar {
+      flex: 1 1 120px;
+      min-width: 80px;
+      height: 6px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--ink) 10%, transparent);
+      overflow: hidden;
+    }
+    .index-status .idx-bar > i {
+      display: block;
+      height: 100%;
+      width: 0%;
+      background: var(--accent);
+      transition: width 0.25s ease;
+    }
+    .index-status .idx-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+    .index-status button {
+      border: 1px solid var(--line);
+      background: var(--surface);
+      border-radius: 8px;
+      padding: 4px 10px;
+      font-size: 0.82rem;
+    }
     .modal h2 {
       margin: 0 0 8px;
       font-family: "Instrument Serif", Georgia, serif;
@@ -1194,7 +1237,7 @@
       <div class="first-run-step" id="fr-indexing" hidden>
         <p class="first-run-brand" style="font-size:clamp(2.2rem,6vw,3rem)">Indexing</p>
         <p class="first-run-lead" id="fr-index-lead">Looking through your personal folders…</p>
-        <p class="first-run-sub" id="fr-index-sub">This can take a few minutes the first time. You can pause or cancel.</p>
+        <p class="first-run-sub" id="fr-index-sub">Chat unlocks after the first few searchable files. Indexing keeps going in the background — pause or cancel anytime.</p>
         <div class="bar" aria-hidden="true"><i id="fr-progress-bar"></i></div>
         <div class="first-run-meters">
           <div class="meter"><b id="fr-m-found">0</b><span>Found</span></div>
@@ -1250,18 +1293,30 @@
       </div>
     </header>
 
+    <div class="index-status" id="index-status" aria-live="polite" hidden>
+      <strong id="idx-title">Indexing…</strong>
+      <span id="idx-detail">Preparing</span>
+      <div class="idx-bar" aria-hidden="true"><i id="idx-bar-fill"></i></div>
+      <div class="idx-actions">
+        <button type="button" id="idx-pause">Pause</button>
+        <button type="button" id="idx-resume" hidden>Resume</button>
+        <button type="button" id="idx-cancel">Stop</button>
+      </div>
+    </div>
+
     <section class="card progress" id="progress" hidden>
       <h2 id="progress-title">Adding files…</h2>
-      <p id="progress-msg">Working through your folder.</p>
+      <p id="progress-msg">Working through your folder. You can chat while this continues.</p>
       <div class="bar" aria-hidden="true"><i id="progress-bar"></i></div>
       <div class="meters">
         <div class="meter"><b id="m-discovered">0</b><span>Found</span></div>
-        <div class="meter"><b id="m-processed">0</b><span>Done</span></div>
-        <div class="meter"><b id="m-pending">0</b><span>Waiting</span></div>
-        <div class="meter"><b id="m-unchanged">0</b><span>Unchanged</span></div>
-        <div class="meter"><b id="m-skipped">0</b><span>Skipped</span></div>
+        <div class="meter"><b id="m-searchable">0</b><span>Searchable</span></div>
+        <div class="meter"><b id="m-processed">0</b><span>Fully done</span></div>
+        <div class="meter"><b id="m-pending">0</b><span>Remaining</span></div>
         <div class="meter"><b id="m-failed">0</b><span>Failed</span></div>
+        <div class="meter"><b id="m-speed">—</b><span>Files/min</span></div>
       </div>
+      <p id="progress-stage" class="progress-reasons" hidden></p>
       <p id="progress-reasons" class="progress-reasons" hidden></p>
       <div class="row">
         <button class="btn" type="button" id="pause-btn">Pause</button>
@@ -1520,6 +1575,7 @@
       aiModelReady: false,
       onboardingActive: false,
       onboardingIndexed: false,
+      chatUnlocked: false,
     };
 
     function ensureSession(id) {
@@ -1539,11 +1595,19 @@
       progressMsg: document.querySelector("#progress-msg"),
       progressBar: document.querySelector("#progress-bar"),
       mDiscovered: document.querySelector("#m-discovered"),
+      mSearchable: document.querySelector("#m-searchable"),
       mProcessed: document.querySelector("#m-processed"),
       mPending: document.querySelector("#m-pending"),
-      mUnchanged: document.querySelector("#m-unchanged"),
-      mSkipped: document.querySelector("#m-skipped"),
       mFailed: document.querySelector("#m-failed"),
+      mSpeed: document.querySelector("#m-speed"),
+      progressStage: document.querySelector("#progress-stage"),
+      indexStatus: document.querySelector("#index-status"),
+      idxTitle: document.querySelector("#idx-title"),
+      idxDetail: document.querySelector("#idx-detail"),
+      idxBarFill: document.querySelector("#idx-bar-fill"),
+      idxPause: document.querySelector("#idx-pause"),
+      idxResume: document.querySelector("#idx-resume"),
+      idxCancel: document.querySelector("#idx-cancel"),
       pauseBtn: document.querySelector("#pause-btn"),
       resumeBtn: document.querySelector("#resume-btn"),
       cancelBtn: document.querySelector("#cancel-btn"),
@@ -2540,6 +2604,26 @@
         || "Working…";
     }
 
+    function formatEta(seconds) {
+      const s = Number(seconds);
+      if (!Number.isFinite(s) || s <= 0) return null;
+      if (s < 60) return `~${Math.round(s)}s left`;
+      if (s < 3600) return `~${Math.round(s / 60)} min left`;
+      return `~${(s / 3600).toFixed(1)} h left`;
+    }
+
+    function unlockChatDuringIndex() {
+      if (!state.onboardingActive || state.chatUnlocked) return;
+      state.chatUnlocked = true;
+      document.body.classList.add("chat-unlocked");
+      const gate = document.querySelector("#first-run");
+      if (gate) gate.hidden = true;
+      fetch("/api/onboarding/complete", { method: "POST" }).catch(() => ({}));
+      toast("Chat is ready — indexing continues in the background");
+      setView("search");
+      if (state.chatId) selectChat(state.chatId);
+    }
+
     function updateProgress(job) {
       const p = job.progress || {};
       const discovered = Number(p.discovered || 0);
@@ -2548,12 +2632,23 @@
       const unchanged = Number(p.unchanged || 0);
       const skipped = Number(p.skipped || 0);
       const failed = Number(p.failed || 0);
+      const searchable = Number(p.searchable != null ? p.searchable : (processed + unchanged));
+      const speed = p.files_per_min;
+      const eta = formatEta(p.eta_seconds);
+      const stage = (p.stage || "processing").replace(/_/g, " ");
       els.mDiscovered.textContent = discovered;
-      els.mProcessed.textContent = processed;
+      if (els.mSearchable) els.mSearchable.textContent = searchable;
+      els.mProcessed.textContent = processed + unchanged;
       els.mPending.textContent = pending;
-      if (els.mUnchanged) els.mUnchanged.textContent = unchanged;
-      if (els.mSkipped) els.mSkipped.textContent = skipped;
       els.mFailed.textContent = failed;
+      if (els.mSpeed) els.mSpeed.textContent = speed != null ? String(speed) : "—";
+      if (els.progressStage) {
+        const bits = [`Stage: ${stage}`];
+        if (eta) bits.push(eta);
+        if (p.chat_ready) bits.push("chat unlocked");
+        els.progressStage.hidden = false;
+        els.progressStage.textContent = bits.join(" · ");
+      }
       const reasonsEl = document.querySelector("#progress-reasons");
       if (reasonsEl) {
         const reasons = p.reasons || {};
@@ -2574,24 +2669,53 @@
       els.progressBar.style.width = `${pct}%`;
       const lines = job.log || [];
       const last = lines[lines.length - 1] || "";
-      els.progressMsg.textContent = friendlyJobLine(last);
+      els.progressMsg.textContent = friendlyJobLine(last)
+        + (searchable ? ` · ${searchable} searchable` : "")
+        + (eta ? ` · ${eta}` : "");
       state.paused = !!job.pause;
       els.pauseBtn.hidden = state.paused;
       els.resumeBtn.hidden = !state.paused;
       els.progressTitle.textContent = state.paused ? "Paused" : "Adding files…";
 
-      // Mirror into first-run indexing screen when active.
+      // Compact status bar — stays visible while navigating chat/library/settings.
+      if (els.indexStatus) {
+        const running = job.state === "running";
+        els.indexStatus.hidden = !running;
+        els.indexStatus.classList.toggle("visible", running);
+        if (els.idxTitle) els.idxTitle.textContent = state.paused ? "Indexing paused" : "Indexing…";
+        if (els.idxDetail) {
+          els.idxDetail.textContent = [
+            `${searchable} searchable`,
+            `${pending} left`,
+            failed ? `${failed} failed` : null,
+            speed != null ? `${speed}/min` : null,
+            eta,
+            stage,
+          ].filter(Boolean).join(" · ");
+        }
+        if (els.idxBarFill) els.idxBarFill.style.width = `${pct}%`;
+        if (els.idxPause) els.idxPause.hidden = state.paused;
+        if (els.idxResume) els.idxResume.hidden = !state.paused;
+      }
+
+      if (p.chat_ready || searchable >= 5) unlockChatDuringIndex();
+
+      // Mirror into first-run indexing screen when active (before unlock).
       const frBar = document.querySelector("#fr-progress-bar");
-      if (state.onboardingActive && frBar) {
+      if (state.onboardingActive && !state.chatUnlocked && frBar) {
         frBar.style.width = `${pct}%`;
         const frFound = document.querySelector("#fr-m-found");
         const frDone = document.querySelector("#fr-m-done");
         const frWait = document.querySelector("#fr-m-wait");
         const frMsg = document.querySelector("#fr-index-msg");
         if (frFound) frFound.textContent = discovered;
-        if (frDone) frDone.textContent = processed + unchanged;
+        if (frDone) frDone.textContent = searchable;
         if (frWait) frWait.textContent = pending;
-        if (frMsg) frMsg.textContent = friendlyJobLine(last);
+        if (frMsg) {
+          frMsg.textContent = searchable >= 5
+            ? `Chat unlocking… ${searchable} files searchable, indexing continues.`
+            : friendlyJobLine(last);
+        }
         const frPause = document.querySelector("#fr-pause");
         const frResume = document.querySelector("#fr-resume");
         if (frPause) frPause.hidden = state.paused;
@@ -2608,7 +2732,9 @@
 
     function openFirstRun() {
       state.onboardingActive = true;
+      state.chatUnlocked = false;
       document.body.classList.add("first-run-active");
+      document.body.classList.remove("chat-unlocked");
       const gate = document.querySelector("#first-run");
       if (gate) gate.hidden = false;
       showFirstRunStep("fr-welcome");
@@ -2632,7 +2758,7 @@
       const lead = document.querySelector("#fr-index-lead");
       const sub = document.querySelector("#fr-index-sub");
       if (lead) lead.textContent = "Looking through your personal folders…";
-      if (sub) sub.textContent = "Documents, Desktop, Photos, Downloads, and the rest of your home folder. Originals stay put.";
+      if (sub) sub.textContent = "Documents, Desktop, Photos, Downloads, and home folders. Chat unlocks after a few searchable files; indexing continues in the background.";
       const res = await fetch("/api/onboarding/index-pc", { method: "POST" });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -2650,8 +2776,8 @@
       const res = await fetch("/api/job");
       const job = await res.json();
       const running = job.state === "running";
-      if (state.onboardingActive) {
-        // Keep main progress card hidden during wizard.
+      if (state.onboardingActive && !state.chatUnlocked) {
+        // Full-screen wizard until chat_ready unlocks the shell.
         els.progress.hidden = true;
         if (running) {
           updateProgress(job);
@@ -2680,7 +2806,6 @@
               ? "Indexing stopped. You can skip and add folders later."
               : (job.error || "Something went wrong.");
           }
-          // Offer ready/skip path after cancel/error.
           const readyLead = document.querySelector("#fr-ready-lead");
           if (readyLead) {
             readyLead.textContent = "No problem — you can add a folder from Add anytime.";
@@ -2690,10 +2815,12 @@
         return;
       }
 
-      els.progress.hidden = !(running || job.state === "done" || job.state === "cancelled" || job.state === "error");
+      // Compact bar while navigating; keep detailed card for Add view.
+      els.progress.hidden = !(running && state.view === "add")
+        && !(job.state === "done" || job.state === "cancelled" || job.state === "error");
       if (running) {
         updateProgress(job);
-        els.addLog.textContent = els.progressMsg.textContent;
+        if (els.addLog) els.addLog.textContent = els.progressMsg.textContent;
         return;
       }
       if (els.progress.hidden === false) {
@@ -2752,6 +2879,15 @@
       els.cancelBtn.disabled = false;
       pollJob();
     };
+    if (els.idxPause) {
+      els.idxPause.onclick = () => els.pauseBtn.onclick();
+    }
+    if (els.idxResume) {
+      els.idxResume.onclick = () => els.resumeBtn.onclick();
+    }
+    if (els.idxCancel) {
+      els.idxCancel.onclick = () => els.cancelBtn.onclick();
+    }
 
     function fillPlaces() {
       els.placeSelect.innerHTML = `<option value="">Choose a place…</option>` +

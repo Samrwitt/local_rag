@@ -34,6 +34,9 @@ The app opens in the browser. Logs: `data/shelf-launch.log`.
 10. [ ] Local AI (Qwen3-4B) polish works or shows a clear offline message.
 11. [ ] External Gemini/LLM stays off until consent is given in settings.
 12. [ ] Preview/open only works for indexed/authorized files.
+13. [ ] While indexing a folder, chat becomes usable after a few searchable files (or immediately if a library already exists). Compact status bar shows found / searchable / remaining; pause/resume/cancel work without killing chat.
+14. [ ] Ask a question during indexing — answer returns without waiting for the whole folder; if coverage is incomplete, the answer says indexing is still running (does not hard-claim “does not exist”).
+15. [ ] After indexing finishes more files, a newly processed file is findable without restarting Shelf.
 
 ## Sign-off
 

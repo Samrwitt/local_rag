@@ -44,5 +44,12 @@ Maintain file IDs independent of path where possible, per-stage status, source a
 - **Also:** Ollama chat body capped (`max_tokens`/`num_ctx`/`num_thread`) for 7.5 GiB RAM; exclusive registry unload between roles.
 - **Evidence:** Florence captions on `Pictures/1.jpg` / `2.jpg`; OD boxes; NL quality tests; see `reports/MODEL_INTEGRATION_REPORT.md`.
 
+### 2026-12-09f — Concurrent indexing + chat (Task 136)
+- **Decision:** Keep single durable background job thread; fix progress plumbing; unlock UI at `chat_ready` (≥5 searchable or existing library); wrap `/api/query` in `interactive_session` + `release_all()`; surface incomplete-coverage notes; compact persistent index status bar.
+- **Alternatives:** Multi-process indexer; stop all indexing during every ask; skip OCR/vision for speed.
+- **Rationale:** Requirements forbid silently dropping accuracy stages; SQLite WAL already supports concurrent readers; priority scheduling is enough on 7.5 GiB CPU.
+- **Migration:** None for indexes; UI unlocks earlier during first-run.
+- **Tests:** `tests.test_concurrent_index_chat` → **5 OK**; report `reports/phase_14_report.md`.
+
 ### Prior package note
 Existing implementation audited 2026-12-09 against this package; see `PROGRESS.md` and `reports/phase_01_report.md`.

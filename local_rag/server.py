@@ -59,6 +59,11 @@ _job = {
         "skipped": 0,
         "incomplete": 0,
         "coverage_gaps": 0,
+        "searchable": 0,
+        "stage": "idle",
+        "files_per_min": None,
+        "eta_seconds": None,
+        "chat_ready": False,
     },
 }
 
@@ -74,6 +79,11 @@ def _empty_progress() -> dict:
         "skipped": 0,
         "incomplete": 0,
         "coverage_gaps": 0,
+        "searchable": 0,
+        "stage": "idle",
+        "files_per_min": None,
+        "eta_seconds": None,
+        "chat_ready": False,
         "reasons": {},
         "last_path": None,
     }
@@ -116,15 +126,80 @@ def _set_progress(update: dict) -> None:
                         continue
                 prog["reasons"] = merged
                 continue
-            if key == "last_path":
-                prog["last_path"] = value
+            if key in {"last_path", "stage"}:
+                prog[key] = value
                 continue
-            if key in prog:
+            if key == "chat_ready":
+                prog[key] = bool(value)
+                continue
+            if key in {"files_per_min", "eta_seconds"}:
+                if value is None:
+                    prog[key] = None
+                else:
+                    try:
+                        prog[key] = float(value) if key == "files_per_min" else int(value)
+                    except (TypeError, ValueError):
+                        continue
+                continue
+            if key in prog or key in {
+                "discovered",
+                "registered",
+                "processed",
+                "pending",
+                "failed",
+                "unchanged",
+                "skipped",
+                "incomplete",
+                "coverage_gaps",
+                "searchable",
+            }:
                 try:
                     prog[key] = int(value)
                 except (TypeError, ValueError):
                     continue
+        # Existing searchable library also unlocks chat during a new job.
+        if not prog.get("chat_ready"):
+            try:
+                with store.connect() as conn:
+                    existing = int(
+                        conn.execute(
+                            "SELECT COUNT(*) FROM files WHERE COALESCE(status,'active') "
+                            "NOT IN ('missing','error','discovered')"
+                        ).fetchone()[0]
+                    )
+                if existing >= 5:
+                    prog["chat_ready"] = True
+            except Exception:
+                pass
         _job["progress"] = prog
+
+
+def _indexing_coverage() -> dict:
+    """Snapshot for answers while a background job is still running."""
+    with _job_lock:
+        running = _job.get("state") == "running"
+        prog = dict(_job.get("progress") or {})
+    if not running:
+        return {"indexing": False}
+    pending = int(prog.get("pending") or 0)
+    searchable = int(prog.get("searchable") or 0)
+    discovered = int(prog.get("discovered") or 0)
+    note = None
+    if pending > 0:
+        note = (
+            f"Indexing is still running — about {searchable} files are searchable so far"
+            + (f" of {discovered} found" if discovered else "")
+            + f", with roughly {pending} left. Matching files may still be processing."
+        )
+    return {
+        "indexing": True,
+        "pending": pending,
+        "searchable": searchable,
+        "discovered": discovered,
+        "stage": prog.get("stage"),
+        "chat_ready": bool(prog.get("chat_ready")),
+        "note": note,
+    }
 
 
 @app.on_event("startup")
@@ -302,7 +377,16 @@ def home():
 @app.get("/api/info")
 def info():
     migration = store.ensure_chats_migrated()
-    files = store.list_files()
+    # COUNT(*) — never materialize the full library (can be hundreds of thousands).
+    try:
+        with store.connect() as conn:
+            indexed_n = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM files WHERE COALESCE(status,'active') != 'missing'"
+                ).fetchone()[0]
+            )
+    except Exception:
+        indexed_n = len(store.list_files())
     prefs = public_settings()
     try:
         from local_rag.ops.hardware import detect_resources
@@ -312,8 +396,8 @@ def info():
         hardware = None
     return {
         "name": "Shelf",
-        "indexed_files": len(files),
-        "ready": len(files) > 0,
+        "indexed_files": indexed_n,
+        "ready": indexed_n > 0,
         "gemini_configured": gemini_configured(),
         "gemini_model": prefs.get("gemini_model") or default_model(),
         "embedding_model": MODEL_ID,
@@ -1058,6 +1142,8 @@ def _should_polish_with_llm(result: dict, question: str) -> bool:
 
 @app.post("/api/query")
 def query(body: QueryRequest):
+    from local_rag.ops.interactive import interactive_session
+
     question = body.question.strip()
     if not question:
         raise HTTPException(status_code=400, detail="Type something to search")
@@ -1068,16 +1154,24 @@ def query(body: QueryRequest):
         store.create_chat(title="New chat", chat_id=chat_id)
     if chat_id:
         store.append_chat_message(chat_id, "user", question)
-    result = ask_verified(
-        question,
-        k=max(body.k, 8),
-        session_id=chat_id or body.session_id,
-        chat_id=chat_id,
-        kind=kind,
-        country=body.country or None,
-        year=body.year or None,
-        city=body.city or None,
-    )
+    # Yield CPU/RAM from indexing workers; unload exclusive vision/OCR models.
+    with interactive_session(hold_s=3.0):
+        try:
+            from local_rag.models.registry import release_all
+
+            release_all()
+        except Exception:
+            pass
+        result = ask_verified(
+            question,
+            k=max(body.k, 8),
+            session_id=chat_id or body.session_id,
+            chat_id=chat_id,
+            kind=kind,
+            country=body.country or None,
+            year=body.year or None,
+            city=body.city or None,
+        )
     hits = _apply_source_filters(result.get("sources") or [], body)[: body.k]
     mode = resolved_answer_mode(body.mode)
     gemini_key = resolved_gemini_key(body.gemini_api_key)
@@ -1174,6 +1268,38 @@ def query(body: QueryRequest):
         elif mode not in {"local", "verified", "gemini", "ai", "ollama", "llm"}:
             raise HTTPException(status_code=400, detail=f"Unknown mode: {body.mode}")
 
+    coverage = _indexing_coverage()
+    payload["indexing"] = coverage
+    note = coverage.get("note")
+    if note:
+        answer = (payload.get("answer") or "").strip()
+        # Never claim absence when the library is still being processed.
+        if payload.get("abstained") or not hits:
+            lowered = answer.lower()
+            if any(
+                phrase in lowered
+                for phrase in (
+                    "couldn't find",
+                    "could not find",
+                    "didn't find",
+                    "no matching",
+                    "nothing matching",
+                    "no files",
+                )
+            ):
+                answer = (
+                    "I don't see a clear match in the files already searchable. "
+                    + note
+                    + " Try again in a moment, or name a file you remember."
+                )
+            elif answer:
+                answer = f"{answer}\n\n{note}"
+            else:
+                answer = note
+        elif coverage.get("pending", 0) > 5:
+            answer = f"{answer}\n\n{note}" if answer else note
+        payload["answer"] = answer
+
     if chat_id:
         store.append_chat_message(
             chat_id,
@@ -1190,6 +1316,7 @@ def query(body: QueryRequest):
                 "access_kind": result.get("access_kind"),
                 "needs_confirm": bool(result.get("needs_confirm")),
                 "rename_plan": result.get("rename_plan") or [],
+                "indexing": coverage,
             },
         )
     return payload
