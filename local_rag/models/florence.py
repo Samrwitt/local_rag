@@ -129,8 +129,12 @@ def download_if_needed() -> tuple[bool, str]:
 
 
 def florence_available() -> bool:
-    """True when enabled and weights are reachable (default on when vendored code works)."""
-    if os.environ.get("SHELF_ENABLE_FLORENCE", "1") != "1":
+    """True when explicitly enabled and weights are reachable.
+
+    Default off: Florence captions are slow on CPU (~tens of seconds/image) and
+    fight OCR/Docling for RAM. Opt in with SHELF_ENABLE_FLORENCE=1.
+    """
+    if os.environ.get("SHELF_ENABLE_FLORENCE", "0") != "1":
         return False
     cache = Path.home() / ".cache/huggingface/hub" / ("models--" + HF_ID.replace("/", "--"))
     if cache.is_dir() and (

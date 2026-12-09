@@ -129,7 +129,15 @@ def main():
     if args.command == "serve":
         import uvicorn
 
-        uvicorn.run("local_rag.server:app", host=args.host, port=args.port, reload=False)
+        # warning: hide per-request access lines (job polling spam) in the terminal.
+        uvicorn.run(
+            "local_rag.server:app",
+            host=args.host,
+            port=args.port,
+            reload=False,
+            log_level="warning",
+            access_log=False,
+        )
         return
     if args.command == "gemini-check":
         from local_rag.gemini import verify_gemini

@@ -55,6 +55,32 @@ class ModelStackTests(unittest.TestCase):
 
         self.assertEqual(DEFAULT_MODEL, "qwen3:4b-instruct")
 
+    def test_fast_index_defaults_on_medium_ram(self):
+        import os
+
+        from local_rag.models.florence import florence_available
+        from local_rag.ops.hardware import apply_env_defaults, detect_resources
+
+        # Florence is opt-in (not default-on).
+        os.environ.pop("SHELF_ENABLE_FLORENCE", None)
+        self.assertFalse(florence_available())
+
+        # Medium/low profiles apply fast-index env when unset.
+        detect_resources.cache_clear()
+        for key in (
+            "SHELF_FAST_INDEX",
+            "SHELF_ENABLE_PADDLEOCR",
+            "SHELF_DOCLING_OCR",
+            "SHELF_PROCESS_WORKERS",
+        ):
+            os.environ.pop(key, None)
+        applied = apply_env_defaults()
+        profile = applied["resources"]["profile"]
+        if profile in {"low", "medium"}:
+            self.assertEqual(os.environ.get("SHELF_FAST_INDEX"), "1")
+            self.assertEqual(os.environ.get("SHELF_ENABLE_FLORENCE"), "0")
+            self.assertEqual(os.environ.get("SHELF_ENABLE_PADDLEOCR"), "0")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -62,7 +62,12 @@ def detect_resources() -> dict:
 
 
 def apply_env_defaults() -> dict:
-    """Set SHELF_* env defaults when unset, based on detected hardware."""
+    """Set SHELF_* env defaults when unset, based on detected hardware.
+
+    On low/medium RAM laptops (≤8 GiB), prefer a fast index path: no Florence
+    captions, no PaddleOCR (segfault-prone / heavy), Docling without PDF OCR.
+    Search still works via FTS + MiniLM + Tesseract/RapidOCR.
+    """
     info = detect_resources()
     rec = info["recommended"]
     mapping = {
@@ -70,6 +75,18 @@ def apply_env_defaults() -> dict:
         "SHELF_EMBED_BATCH": str(rec["embed_batch"]),
         "SHELF_PROCESS_BATCH": str(rec["process_batch"]),
     }
+    # Fast defaults for this class of machine unless the user already set flags.
+    if info.get("profile") in {"low", "medium"}:
+        mapping.update(
+            {
+                "SHELF_FAST_INDEX": "1",
+                "SHELF_ENABLE_FLORENCE": "0",
+                "SHELF_ENABLE_GEOCLIP": "0",
+                "SHELF_ENABLE_CLIP": "0",
+                "SHELF_ENABLE_PADDLEOCR": "0",
+                "SHELF_DOCLING_OCR": "0",
+            }
+        )
     applied = {}
     for key, value in mapping.items():
         if os.environ.get(key) is None:
