@@ -18,9 +18,14 @@ INDEX_PATH = Path(__file__).resolve().parents[2] / "data" / "index.sqlite"
 
 def connect() -> sqlite3.Connection:
     INDEX_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(INDEX_PATH)
+    # check_same_thread=False: background indexer + API threads share the DB path;
+    # each call still opens its own connection. WAL + busy_timeout keep concurrent
+    # chat reads safe while indexing writes.
+    conn = sqlite3.connect(INDEX_PATH, timeout=30.0, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=30000")
+    conn.execute("PRAGMA synchronous=NORMAL")
     conn.executescript(
         """
         CREATE TABLE IF NOT EXISTS meta (

@@ -83,8 +83,45 @@ def _empty_counters() -> dict:
         "skipped": 0,
         "incomplete": 0,
         "coverage_gaps": 0,
+        "searchable": 0,  # files with committed content available to search
+        "stage": "idle",
+        "started_at": None,
+        "files_per_min": None,
+        "eta_seconds": None,
+        "chat_ready": False,
         "reasons": {},  # reason -> count for skipped/failed
     }
+
+
+def _refresh_throughput(counters: dict) -> None:
+    """Update speed / ETA from counters (best-effort; None when unreliable)."""
+    import time as _time
+
+    started = counters.get("started_at")
+    if not started:
+        counters["started_at"] = _time.time()
+        started = counters["started_at"]
+    elapsed = max(0.001, _time.time() - float(started))
+    done = int(counters.get("processed") or 0) + int(counters.get("unchanged") or 0)
+    pending = int(counters.get("pending") or 0)
+    if done < 3 or elapsed < 2.0:
+        counters["files_per_min"] = None
+        counters["eta_seconds"] = None
+        return
+    rate = done / elapsed * 60.0
+    counters["files_per_min"] = round(rate, 1)
+    if pending > 0 and rate > 0.05:
+        counters["eta_seconds"] = int(pending / (rate / 60.0))
+    else:
+        counters["eta_seconds"] = None
+    searchable = int(counters.get("searchable") or 0)
+    counters["chat_ready"] = bool(
+        searchable >= 5
+        or (searchable >= 1 and int(counters.get("discovered") or 0) <= 5)
+    )
+
+
+CHAT_READY_SEARCHABLE = 5
 
 
 def _bump_reason(counters: dict, reason: str) -> None:
@@ -362,8 +399,13 @@ def index_folder(
 
 
 def _process_batches(items: list[DiscoveredFile], counters: dict, *, emit, progress, cancelled) -> dict:
+    from local_rag.ops.interactive import wait_while_interactive
+
     indexed = 0
     batch: list[DiscoveredFile] = []
+    counters["stage"] = "processing"
+    _refresh_throughput(counters)
+    progress(counters)
     for item in items:
         if cancelled():
             emit(
@@ -371,9 +413,12 @@ def _process_batches(items: list[DiscoveredFile], counters: dict, *, emit, progr
                 f"failed {counters['failed']}."
             )
             break
+        # Yield to interactive chat before taking the next file.
+        wait_while_interactive()
         if item.error:
             counters["failed"] += 1
             counters["pending"] = max(0, counters["discovered"] - counters["processed"] - counters["unchanged"] - counters["failed"] - counters["skipped"])
+            _refresh_throughput(counters)
             progress(counters)
             continue
         batch.append(item)
@@ -384,6 +429,9 @@ def _process_batches(items: list[DiscoveredFile], counters: dict, *, emit, progr
                 break
     if batch and not cancelled():
         indexed += _process_batch(batch, counters, emit=emit, progress=progress, cancelled=cancelled)
+    counters["stage"] = "idle" if not cancelled() else "cancelled"
+    _refresh_throughput(counters)
+    progress(counters)
     if not cancelled():
         emit(
             f"Done. Indexed {indexed}, unchanged {counters['unchanged']}, "
@@ -400,10 +448,13 @@ def _process_batches(items: list[DiscoveredFile], counters: dict, *, emit, progr
 
 
 def _process_batch(batch: list[DiscoveredFile], counters: dict, *, emit, progress, cancelled) -> int:
+    from local_rag.ops.interactive import effective_process_workers, wait_while_interactive
+
     indexed = 0
-    workers = max(1, min(PROCESS_WORKERS, len(batch)))
+    workers = max(1, min(effective_process_workers(PROCESS_WORKERS), len(batch)))
 
     def work(item: DiscoveredFile) -> tuple[str, str | None]:
+        wait_while_interactive()
         path = item.path
         try:
             fp = fingerprint(path)
@@ -436,7 +487,15 @@ def _process_batch(batch: list[DiscoveredFile], counters: dict, *, emit, progres
                 conn.commit()
             return ("skipped", "oversized_content")
         try:
+            counters["stage"] = "extracting"
             _index_one(path, fp)
+            # Incremental search: drop cached vectors so new chunks are visible now.
+            try:
+                from local_rag.vector_index import invalidate
+
+                invalidate()
+            except Exception:
+                pass
             return ("indexed", None)
         except Exception as exc:
             store.record_file_error(str(path), str(exc))
@@ -448,7 +507,10 @@ def _process_batch(batch: list[DiscoveredFile], counters: dict, *, emit, progres
         for item in batch:
             if cancelled():
                 break
+            wait_while_interactive()
             emit(f"Reading {item.path.name}")
+            counters["stage"] = "processing"
+            counters["last_path"] = str(item.path)
             outcomes.append((item, work(item)))
     else:
         outcomes = []
@@ -471,8 +533,10 @@ def _process_batch(batch: list[DiscoveredFile], counters: dict, *, emit, progres
         if status == "indexed":
             indexed += 1
             counters["processed"] += 1
+            counters["searchable"] = int(counters.get("searchable") or 0) + 1
         elif status == "unchanged":
             counters["unchanged"] += 1
+            counters["searchable"] = int(counters.get("searchable") or 0) + 1
         elif status == "skipped":
             counters["skipped"] += 1
             _bump_reason(counters, err or "skipped")
