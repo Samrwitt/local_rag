@@ -97,6 +97,8 @@ def start_watching(roots: list[Path | str], *, on_event=None) -> dict:
             _observer.schedule(handler, root, recursive=True)
             _watched[root] = handler
             watching.append(root)
+            # Reconcile changes missed while Shelf was closed.
+            _schedule(root)
             if on_event:
                 on_event(f"Watching {root}")
     return {"ok": True, "watching": watching}

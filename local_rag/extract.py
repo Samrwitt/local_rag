@@ -22,7 +22,7 @@ from xml.etree import ElementTree as ET
 
 from PIL import Image
 
-from local_rag.geo import country_at
+from local_rag.geo import country_at, nearest_city
 from local_rag.place import interpret_place
 
 TEXT_EXT = {".txt", ".md", ".markdown", ".csv", ".json", ".html", ".htm", ".rst", ".log"}
@@ -87,6 +87,11 @@ def extract(path: Path) -> Extracted:
     kind = kind_for(path)
     if kind is None:
         return _extract_other(path)
+    # Prefer Docling for office/PDF when available; fall back to lightweight parsers.
+    if kind in {"pdf", "docx", "pptx", "xlsx"}:
+        docling_result = _try_docling(path, kind)
+        if docling_result is not None:
+            return _apply_place(docling_result, path.name)
     if kind == "text":
         result = _extract_text(path)
     elif kind == "pdf":
@@ -107,6 +112,32 @@ def extract(path: Path) -> Extracted:
     return _apply_place(result, path.name)
 
 
+def _try_docling(path: Path, kind: str) -> Extracted | None:
+    """Use Docling when installed; return None so callers keep legacy parsers."""
+    try:
+        from local_rag.models.docling_extract import extract_with_docling
+    except ImportError:
+        return None
+    packed = extract_with_docling(path)
+    if packed is None:
+        return None
+    text, enrichment, warnings = packed
+    from local_rag.structured import structured_enrichment
+
+    captured, source = _date_from_text(text)
+    if captured is None:
+        captured, source = _time_from_mtime(path)
+    enrichment = {**enrichment, **structured_enrichment(text)}
+    return Extracted(
+        kind=kind,
+        text=text[:MAX_TEXT_CHARS],
+        captured_at=captured,
+        time_source=source,
+        warnings=warnings,
+        enrichment=enrichment,
+    )
+
+
 def _extract_other(path: Path) -> Extracted:
     """Filesystem metadata card only — no content analysis."""
     warnings = ["metadata only — content extraction not available for this type"]
@@ -124,20 +155,35 @@ def _extract_other(path: Path) -> Extracted:
 
 
 def _apply_place(result: Extracted, name: str) -> Extracted:
+    gps_city = None
+    if result.lat is not None and result.lon is not None:
+        near = nearest_city(result.lat, result.lon, country=result.country)
+        if near:
+            gps_city = near["city"]
+            enrichment = dict(result.enrichment or {})
+            enrichment["nearest_city"] = near
+            result.enrichment = enrichment
     place = interpret_place(
         result.text,
         path_name=name,
         gps_country=result.country,
+        gps_city=gps_city,
     )
     if place.country:
         result.country = place.country
-    result.city = place.city
+    # Prefer text/path city when present; otherwise use GPS nearest-city approx.
+    result.city = place.city or gps_city
     result.language = place.language
     result.roles = place.roles
     result.venues = place.venues
-    result.place_source = place.place_source
+    result.place_source = place.place_source or ("gps_nearest_city" if gps_city and not place.city else place.place_source)
+    if gps_city and not place.city:
+        result.place_source = "gps_nearest_city"
     result.interpreted = "\n".join(place.summary_lines)
-    result.enrichment = place.enrichment if hasattr(place, "enrichment") else {}
+    place_enrichment = place.enrichment if hasattr(place, "enrichment") else {}
+    merged = dict(result.enrichment or {})
+    merged.update(place_enrichment)
+    result.enrichment = merged
     return result
 
 
@@ -295,20 +341,42 @@ def _extract_xlsx(path: Path) -> Extracted:
     text = "\n".join(rows_out)[:MAX_TEXT_CHARS]
     if not text:
         warnings.append("xlsx had no cells")
+    # Lightweight numeric summary for totals/averages questions (no Pandas required).
+    numbers: list[float] = []
+    for line in rows_out:
+        for piece in re.findall(r"(?<=:)(-?\d+(?:\.\d+)?)\b|(?<=\|\s)(-?\d+(?:\.\d+)?)\b", line):
+            raw = piece[0] or piece[1]
+            try:
+                numbers.append(float(raw))
+            except ValueError:
+                continue
+    sheet_stats = None
+    if numbers:
+        sheet_stats = {
+            "numeric_count": len(numbers),
+            "numeric_sum": round(sum(numbers), 4),
+            "numeric_avg": round(sum(numbers) / len(numbers), 4),
+            "numeric_min": round(min(numbers), 4),
+            "numeric_max": round(max(numbers), 4),
+            "precision": "cell_values_parsed",
+        }
     captured, source = _date_from_text(text)
     if captured is None:
         captured, source = _time_from_mtime(path)
+    enrichment = {"spreadsheet": sheet_stats} if sheet_stats else {}
     return Extracted(
         kind="xlsx",
         text=text,
         captured_at=captured,
         time_source=source,
         warnings=warnings,
+        enrichment=enrichment,
     )
 
 
 def _extract_pdf(path: Path) -> Extracted:
     warnings = []
+    quality = "ok"
     try:
         proc = subprocess.run(
             ["pdftotext", "-layout", str(path), "-"],
@@ -320,24 +388,41 @@ def _extract_pdf(path: Path) -> Extracted:
     except (subprocess.TimeoutExpired, FileNotFoundError) as exc:
         proc = None
         warnings.append(f"pdftotext failed: {exc}")
+        quality = "tool_missing" if isinstance(exc, FileNotFoundError) else "timeout"
     text = (proc.stdout if proc else "") or ""
+    err = ((proc.stderr if proc else "") or "").lower()
+    if proc and proc.returncode != 0:
+        if "encrypted" in err or "password" in err:
+            warnings.append("pdf is encrypted — content locked")
+            quality = "encrypted"
+        elif "damaged" in err or "corrupt" in err or "xref" in err:
+            warnings.append("pdf appears corrupt or damaged")
+            quality = "corrupt"
+        else:
+            warnings.append(f"pdftotext exit {proc.returncode}")
+            quality = "partial"
     text = text.strip()
     ocr_used = False
-    if len(re.sub(r"\s+", "", text)) < 40:
+    if quality not in {"encrypted"} and len(re.sub(r"\s+", "", text)) < 40:
         ocr_text, ocr_warning = _ocr_pdf_pages(path)
         if ocr_warning:
             warnings.append(ocr_warning)
         if ocr_text:
             text = ocr_text
             ocr_used = True
+            quality = "ocr"
             warnings.append("pdf had no text layer; used OCR")
         elif not text:
             warnings.append("pdf produced no text")
+            quality = "empty" if quality == "ok" else quality
     captured, source = _date_from_text(text)
     if captured is None:
         captured, source = _pdf_creation_time(path)
     if captured is None:
         captured, source = _time_from_mtime(path)
+    from local_rag.structured import structured_enrichment
+
+    enrichment = {"extraction_quality": quality, **structured_enrichment(text)}
     return Extracted(
         kind="pdf",
         text=text[:MAX_TEXT_CHARS],
@@ -345,6 +430,7 @@ def _extract_pdf(path: Path) -> Extracted:
         time_source=source,
         warnings=warnings,
         ocr_used=ocr_used,
+        enrichment=enrichment,
     )
 
 
@@ -400,8 +486,10 @@ def _ocr_pdf_pages(path: Path, max_pages: int = 5) -> tuple[str, str | None]:
         except (subprocess.TimeoutExpired, FileNotFoundError) as exc:
             return "", f"could not rasterize pdf: {exc}"
         chunks = []
+        from local_rag.vision import run_ocr
+
         for image in sorted(Path(tmp).glob("page*.png")):
-            text, warning = _tesseract(image)
+            text, warning = run_ocr(image)
             if warning:
                 return "", warning
             kept = _usable_ocr(text)
@@ -466,10 +554,19 @@ def _extract_image(path: Path) -> Extracted:
     lat = lon = None
     captured = source = None
     device = None
+    raw_meta: dict = {"filesystem": _filesystem_raw(path)}
     try:
         lat, lon, captured, source, device = _image_exif(path)
+        raw_meta["exif"] = {
+            "lat": lat,
+            "lon": lon,
+            "captured_at": captured,
+            "time_source": source,
+            "device": device,
+        }
     except Exception as exc:
         warnings.append(f"exif unreadable: {exc}")
+        raw_meta["exif_error"] = str(exc)
     country = None
     if lat is not None and lon is not None:
         try:
@@ -484,8 +581,14 @@ def _extract_image(path: Path) -> Extracted:
         captured, source = _time_from_name(path.name)
     if captured is None:
         captured, source = _time_from_mtime(path)
+    raw_meta["normalized"] = {
+        "captured_at": captured,
+        "time_source": source,
+        "country": country,
+        "device": device,
+    }
 
-    from local_rag.vision import clip_scene_tags, run_ocr, scene_text_block
+    from local_rag.vision import clip_scene_tags, heuristic_scene_tags, scene_text_block
 
     ocr_path = path
     clip_path = path
@@ -504,6 +607,7 @@ def _extract_image(path: Path) -> Extracted:
                 lon=lon,
                 device=device,
                 warnings=warnings,
+                enrichment={"raw": raw_meta},
             )
         with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as tmp:
             image.convert("RGB").save(tmp.name, format="JPEG", quality=90)
@@ -511,7 +615,10 @@ def _extract_image(path: Path) -> Extracted:
             clip_path = ocr_path
             cleanup = ocr_path
     try:
-        text, ocr_warning = run_ocr(ocr_path)
+        from local_rag.models.ocr_engine import run_best_ocr
+
+        text, ocr_warning, ocr_backend = run_best_ocr(ocr_path)
+        raw_meta["ocr_backend"] = ocr_backend
         ocr_used = False
         kept = _usable_ocr(text) if text else None
         if ocr_warning:
@@ -523,12 +630,57 @@ def _extract_image(path: Path) -> Extracted:
             text = kept
             ocr_used = True
 
-        # CLIP scene tags fill the gap when a photo has little/no OCR text.
+        # Florence-2 caption when enabled/cached (exclusive load).
+        try:
+            from local_rag.models.florence import caption_image, florence_available
+
+            if florence_available():
+                caption, cap_meta = caption_image(clip_path)
+                if caption:
+                    text = f"{text}\nCaption: {caption}".strip() if text else f"Caption: {caption}"
+                    raw_meta["florence_caption"] = {"text": caption, **cap_meta}
+                    warnings.append("Florence-2 caption added (inferred)")
+        except Exception as exc:  # noqa: BLE001
+            warnings.append(f"florence skipped: {exc}")
+
+        # CLIP / heuristic scene tags fill the gap when a photo has little/no OCR text.
         scene_tags = clip_scene_tags(clip_path)
+        tag_source = "clip" if scene_tags else None
+        if not scene_tags:
+            scene_tags = heuristic_scene_tags(path, text or "")
+            tag_source = "heuristic" if scene_tags else None
         scene_block = scene_text_block(scene_tags)
         if scene_block:
             text = f"{text}\n{scene_block}".strip() if text else scene_block
-            warnings.append("CLIP scene tags added")
+            warnings.append(
+                "CLIP scene tags added (inferred)"
+                if tag_source == "clip"
+                else "heuristic scene tags added (inferred)"
+            )
+            raw_meta["visual_tags"] = {
+                "source": tag_source,
+                "inferred": True,
+                "tags": [{"label": n, "confidence": c} for n, c in scene_tags],
+            }
+
+        # GeoCLIP when GPS missing.
+        if lat is None or lon is None:
+            try:
+                from local_rag.models.geoclip_model import estimate_location, geoclip_available
+
+                if geoclip_available():
+                    geo = estimate_location(clip_path)
+                    raw_meta["geoclip"] = geo
+                    if geo.get("lat") is not None and geo.get("lon") is not None:
+                        lat = float(geo["lat"])
+                        lon = float(geo["lon"])
+                        warnings.append("place estimated by GeoCLIP (inferred)")
+                        try:
+                            country = country_at(lat, lon) or country
+                        except Exception:
+                            pass
+            except Exception as exc:  # noqa: BLE001
+                warnings.append(f"geoclip skipped: {exc}")
     finally:
         if cleanup is not None:
             cleanup.unlink(missing_ok=True)
@@ -544,6 +696,7 @@ def _extract_image(path: Path) -> Extracted:
         device=device,
         warnings=warnings,
         ocr_used=ocr_used,
+        enrichment={"raw": raw_meta},
     )
 
 
@@ -551,39 +704,45 @@ def _image_exif(path: Path) -> tuple[float | None, float | None, str | None, str
     image, note = _open_image(path)
     if image is None:
         raise RuntimeError(note or "unreadable image")
-    exif = image.getexif()
-    if not exif:
-        return None, None, None, None, None
-    captured = None
-    source = None
-    sub = exif.get_ifd(34665) if hasattr(exif, "get_ifd") else {}
-    for key in (36867, 36868):
-        raw = sub.get(key) if sub else None
-        parsed = _parse_exif_datetime(raw)
-        if parsed:
-            captured, source = parsed, "exif"
-            break
-    if captured is None:
-        parsed = _parse_exif_datetime(exif.get(306))
-        if parsed:
-            captured, source = parsed, "exif"
-    captured = _with_offset(captured, sub)
-    gps = exif.get_ifd(34853) if hasattr(exif, "get_ifd") else {}
-    lat, lon = _gps_lat_lon(gps)
-    if captured is None and gps:
-        parsed = _gps_datetime(gps)
-        if parsed:
-            captured, source = parsed, "gps"
-    make = exif.get(271)
-    model = exif.get(272)
-    device_parts = []
-    for part in (make, model):
-        if isinstance(part, bytes):
-            part = part.decode("utf-8", "ignore")
-        if part:
-            device_parts.append(str(part).strip())
-    device = " ".join(device_parts) or None
-    return lat, lon, captured, source, device
+    try:
+        exif = image.getexif()
+        if not exif:
+            return None, None, None, None, None
+        captured = None
+        source = None
+        sub = exif.get_ifd(34665) if hasattr(exif, "get_ifd") else {}
+        for key in (36867, 36868):
+            raw = sub.get(key) if sub else None
+            parsed = _parse_exif_datetime(raw)
+            if parsed:
+                captured, source = parsed, "exif"
+                break
+        if captured is None:
+            parsed = _parse_exif_datetime(exif.get(306))
+            if parsed:
+                captured, source = parsed, "exif"
+        captured = _with_offset(captured, sub)
+        gps = exif.get_ifd(34853) if hasattr(exif, "get_ifd") else {}
+        lat, lon = _gps_lat_lon(gps)
+        if captured is None and gps:
+            parsed = _gps_datetime(gps)
+            if parsed:
+                captured, source = parsed, "gps"
+        make = exif.get(271)
+        model = exif.get(272)
+        device_parts = []
+        for part in (make, model):
+            if isinstance(part, bytes):
+                part = part.decode("utf-8", "ignore")
+            if part:
+                device_parts.append(str(part).strip())
+        device = " ".join(device_parts) or None
+        return lat, lon, captured, source, device
+    finally:
+        try:
+            image.close()
+        except Exception:
+            pass
 
 
 def _gps_lat_lon(gps: dict) -> tuple[float | None, float | None]:
@@ -654,10 +813,28 @@ def _gps_datetime(gps: dict) -> str | None:
         return None
 
 
+def _filesystem_raw(path: Path) -> dict:
+    raw: dict = {"path": str(path), "name": path.name, "suffix": path.suffix.lower()}
+    try:
+        st = path.stat()
+        raw.update(
+            {
+                "size": int(st.st_size),
+                "mtime_ns": int(st.st_mtime_ns),
+                "mtime_iso": datetime.fromtimestamp(st.st_mtime).isoformat(timespec="seconds"),
+                "inode": int(getattr(st, "st_ino", 0) or 0) or None,
+            }
+        )
+    except OSError as exc:
+        raw["error"] = str(exc)
+    return raw
+
+
 def _extract_video(path: Path) -> Extracted:
     """Decode container metadata only. Do not open or OCR video frames."""
     warnings = []
     meta = _ffprobe(path)
+    raw_meta = {"filesystem": _filesystem_raw(path), "ffprobe": dict(meta)}
     # A year in the file name (Italy_2019.mp4) beats a later container clock.
     captured, source = _time_from_name(path.name)
     if captured is None and meta.get("creation_time"):
@@ -676,6 +853,14 @@ def _extract_video(path: Path) -> Extracted:
         lines.append(f"Duration: {meta['duration']:.1f} seconds")
     if meta.get("format_name"):
         lines.append(f"Container: {meta['format_name']}")
+    if meta.get("width") and meta.get("height"):
+        lines.append(f"Resolution: {meta['width']}x{meta['height']}")
+    if meta.get("codec"):
+        lines.append(f"Codec: {meta['codec']}")
+    if meta.get("fps"):
+        lines.append(f"Frame rate: {meta['fps']:.2f} fps")
+    if meta.get("bit_rate"):
+        lines.append(f"Bitrate: {meta['bit_rate']}")
     if meta.get("title"):
         lines.append(f"Title: {meta['title']}")
     if meta.get("comment"):
@@ -690,10 +875,11 @@ def _extract_video(path: Path) -> Extracted:
         lines.append(f"Description: {meta['description']}")
     if meta.get("creation_time"):
         lines.append(f"Creation time tag: {meta['creation_time']}")
-    # Path and tag words feed place interpretation (e.g. Italy_2019.mp4).
     lines.append(f"Path name: {path.name}")
     if not any(meta.get(key) for key in ("title", "comment", "location", "description")):
         warnings.append("video had few descriptive tags; place may come from the file name or date")
+    if not meta:
+        warnings.append("ffprobe unavailable or returned no metadata")
 
     country = None
     lat = lon = None
@@ -704,6 +890,16 @@ def _extract_video(path: Path) -> Extracted:
         except FileNotFoundError as exc:
             warnings.append(str(exc))
 
+    raw_meta["normalized"] = {
+        "captured_at": captured,
+        "time_source": source,
+        "country": country,
+        "duration": meta.get("duration"),
+        "width": meta.get("width"),
+        "height": meta.get("height"),
+        "codec": meta.get("codec"),
+        "fps": meta.get("fps"),
+    }
     return Extracted(
         kind="video",
         text="\n".join(lines)[:MAX_TEXT_CHARS],
@@ -716,6 +912,17 @@ def _extract_video(path: Path) -> Extracted:
         device=meta.get("encoder") or meta.get("artist"),
         warnings=warnings,
         ocr_used=False,
+        enrichment={
+            "raw": raw_meta,
+            "av": {
+                "width": meta.get("width"),
+                "height": meta.get("height"),
+                "codec": meta.get("codec"),
+                "fps": meta.get("fps"),
+                "bit_rate": meta.get("bit_rate"),
+                "format_name": meta.get("format_name"),
+            },
+        },
     )
 
 
@@ -727,8 +934,9 @@ def _ffprobe(path: Path) -> dict:
                 "-v",
                 "error",
                 "-show_entries",
-                "format=duration,format_name:format_tags="
-                "creation_time,title,comment,description,location,artist,album,encoder,com.apple.quicktime.location.ISO6709",
+                "format=duration,format_name,bit_rate:format_tags="
+                "creation_time,title,comment,description,location,artist,album,encoder,com.apple.quicktime.location.ISO6709"
+                ":stream=index,codec_type,codec_name,width,height,avg_frame_rate,bit_rate",
                 "-of",
                 "json",
                 str(path),
@@ -766,6 +974,26 @@ def _ffprobe(path: Path) -> dict:
                 lon = float(match.group(2))
             except ValueError:
                 lat = lon = None
+    width = height = codec = fps = None
+    bit_rate = fmt.get("bit_rate")
+    for stream in payload.get("streams") or []:
+        if stream.get("codec_type") == "video":
+            width = stream.get("width") or width
+            height = stream.get("height") or height
+            codec = stream.get("codec_name") or codec
+            rate = stream.get("avg_frame_rate") or ""
+            if isinstance(rate, str) and "/" in rate:
+                try:
+                    num, den = rate.split("/", 1)
+                    if float(den):
+                        fps = float(num) / float(den)
+                except (TypeError, ValueError, ZeroDivisionError):
+                    fps = None
+            bit_rate = bit_rate or stream.get("bit_rate")
+            break
+        if stream.get("codec_type") == "audio" and codec is None:
+            codec = stream.get("codec_name")
+            bit_rate = bit_rate or stream.get("bit_rate")
     return {
         "duration": duration,
         "format_name": fmt.get("format_name"),
@@ -779,26 +1007,19 @@ def _ffprobe(path: Path) -> dict:
         "encoder": tags.get("encoder"),
         "lat": lat,
         "lon": lon,
+        "width": width,
+        "height": height,
+        "codec": codec,
+        "fps": fps,
+        "bit_rate": bit_rate,
     }
 
 
 def _tesseract(path: Path) -> tuple[str, str | None]:
-    try:
-        proc = subprocess.run(
-            ["tesseract", str(path), "stdout", "-l", "eng"],
-            capture_output=True,
-            text=True,
-            timeout=45,
-            check=False,
-        )
-    except subprocess.TimeoutExpired:
-        return "", "OCR timed out"
-    except FileNotFoundError:
-        return "", "tesseract is not installed"
-    if proc.returncode != 0:
-        err = (proc.stderr or "").strip().splitlines()
-        return "", f"OCR failed: {err[-1] if err else 'unknown'}"
-    return proc.stdout or "", None
+    """Delegate to vision.run_ocr (preprocess + eng/amh/tir tessdata)."""
+    from local_rag.vision import run_ocr
+
+    return run_ocr(path)
 
 
 def _usable_ocr(text: str) -> str | None:

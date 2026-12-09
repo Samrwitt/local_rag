@@ -27,19 +27,29 @@ FILE_FOLLOWUP = re.compile(
     r"the (video|file|photo|picture|image|clip|document|pdf|one)|"
     r"how long|how big|how large|duration|length|"
     r"what('s| is) the content|what('s| is) (it|that|this)|"
-    r"tell me more|more about|and the content|what about (it|that|this)"
+    r"tell me more|more about|and the content|what about (it|that|this)|"
+    r"summarize|summary|main points|key points|tl;?dr"
     r")\b",
     re.I,
 )
 
 # Fresh topics that should NOT reuse the previous file focus.
+# Match raw + normalized ("what's" → "what s" after normalize).
 NEW_TOPIC = re.compile(
     r"\b("
-    r"what('s| is) in (this|the) (chat|folder|library)|"
+    r"what('s|s| is) in (this|the) (chat|folder|library)|"
     r"what files|list (all )?(my )?files|overview|"
     r"another|different|other (file|video|photo)|"
-    r"all (the )?(videos?|photos?|files?)"
+    r"all (the )?(videos?|photos?|files?)|"
+    r"\bcv\b|resume|recommendation letter|costsharing|cost sharing|"
+    r"transcript|passport|yolo|vggt"
     r")\b",
+    re.I,
+)
+
+# Explicit file mention — switch away from prior focus.
+NAMED_FILE = re.compile(
+    r"\b[\w.\-]+\.(pdf|docx?|xlsx?|pptx?|txt|md|mp4|mov|mkv|webm|jpe?g|png|gif|webp|py)\b",
     re.I,
 )
 
@@ -125,20 +135,48 @@ def resolve_followup(question: str, session: Session, *, prefer_files: bool = Fa
     if fileish_q and intent in KB_STICKY_BLOCKLIST:
         intent = None
 
-    short = len(prepared.tokens) <= 6 or bool(FOLLOWUP_SHORT.search(prepared.normalized))
+    # Only treat as "short follow-up" when the question is actually brief.
+    # Starting with "what" alone is not enough (that matches almost every query).
+    short = len(prepared.tokens) <= 6
     sticky = session.previous_intent
     if sticky in KB_STICKY_BLOCKLIST and fileish_q:
         sticky = None
 
     norm = prepared.normalized or prepared.raw or ""
+    named = [m.group(0) for m in NAMED_FILE.finditer(prepared.raw or "")]
+    focus_names_l = {n.lower() for n in session.focus_names}
+    # User named a different file → new topic, don't stick to prior focus.
+    names_new_file = bool(named) and not any(n.lower() in focus_names_l for n in named)
+
+    # Fresh topic on raw or normalized text (apostrophes break "what's" → "what s").
+    is_new_topic = bool(NEW_TOPIC.search(norm) or NEW_TOPIC.search(prepared.raw or ""))
 
     # File chats: keep talking about the last mentioned file(s).
-    if prefer_files and session.focus_paths and not NEW_TOPIC.search(norm):
-        wants_follow = bool(FILE_FOLLOWUP.search(norm)) or (
-            short and sticky in {"file_lookup", "file_metadata", "file_content", "file_followup"}
+    if (
+        prefer_files
+        and session.focus_paths
+        and not is_new_topic
+        and not names_new_file
+    ):
+        wants_follow = bool(FILE_FOLLOWUP.search(norm) or FILE_FOLLOWUP.search(prepared.raw or "")) or (
+            short
+            and bool(FOLLOWUP_SHORT.search(norm) or FOLLOWUP_SHORT.search(prepared.raw or ""))
+            and sticky in {"file_lookup", "file_metadata", "file_content", "file_followup"}
         )
-        # "how long of a video" after a video result — even if not ultra-short.
-        if re.search(r"\b(how long|duration|length|content|what is it)\b", norm, re.I):
+        # Pronoun / continuation about duration/content after a focused file.
+        if re.search(
+            r"\b(how long|duration|length|what is (the )?content|what about (it|that|this)|tell me more)\b",
+            norm,
+            re.I,
+        ):
+            wants_follow = True
+        # "tell me about <something new>" is a new lookup, not a sticky follow-up.
+        if re.search(r"\btell me about\b", norm, re.I) and not re.search(
+            r"\btell me about (it|that|this|them|those)\b", norm, re.I
+        ):
+            wants_follow = False
+        # If they named the same focused file again, keep context.
+        if named and any(n.lower() in focus_names_l for n in named):
             wants_follow = True
         if wants_follow:
             label = _focus_label(session)

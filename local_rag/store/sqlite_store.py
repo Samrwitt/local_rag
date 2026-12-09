@@ -118,9 +118,19 @@ def connect() -> sqlite3.Connection:
             "inode": "INTEGER",
             "status": "TEXT",
             "category": "TEXT",
+            "phash": "TEXT",
         },
     )
     _ensure_columns(conn, "chunks", {"city": "TEXT", "roles": "TEXT"})
+    _ensure_columns(
+        conn,
+        "jobs",
+        {
+            "progress_json": "TEXT",
+            "checkpoint_json": "TEXT",
+            "log_json": "TEXT",
+        },
+    )
     _ensure_fts(conn)
     conn.execute(
         "INSERT INTO meta(key, value) VALUES('model', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
@@ -249,12 +259,12 @@ def replace_file(record: dict, chunks: list[dict]) -> None:
             INSERT INTO files(
                 path, name, kind, fingerprint, captured_at, time_source, country, city, language, roles,
                 place_source, lat, lon, chars, ocr_used, warning, preview, content_hash, enrichment_json, device, duration,
-                clip_vector, size, mtime_ns, inode, status, category
+                clip_vector, size, mtime_ns, inode, status, category, phash
             )
             VALUES (
                 :path, :name, :kind, :fingerprint, :captured_at, :time_source, :country, :city, :language, :roles,
                 :place_source, :lat, :lon, :chars, :ocr_used, :warning, :preview, :content_hash, :enrichment_json, :device, :duration,
-                :clip_vector, :size, :mtime_ns, :inode, :status, :category
+                :clip_vector, :size, :mtime_ns, :inode, :status, :category, :phash
             )
             ON CONFLICT(path) DO UPDATE SET
                 name=excluded.name,
@@ -282,9 +292,10 @@ def replace_file(record: dict, chunks: list[dict]) -> None:
                 mtime_ns=excluded.mtime_ns,
                 inode=excluded.inode,
                 status=excluded.status,
-                category=excluded.category
+                category=excluded.category,
+                phash=excluded.phash
             """,
-            payload,
+            {**payload, "phash": payload.get("phash")},
         )
         conn.executemany(
             """
@@ -410,9 +421,51 @@ def mark_file_status(path: str, status: str) -> None:
         conn.commit()
 
 
-def requeue_interrupted_jobs() -> int:
-    """After crash/restart: running jobs become pending again."""
+def soft_delete_file(path: str, *, reason: str = "confirmed absent") -> None:
+    """Soft-mark an indexed file missing; never remove the originals on disk."""
+    note = (reason or "confirmed absent")[:500]
     with connect() as conn:
+        conn.execute(
+            """
+            UPDATE files
+            SET status = 'missing',
+                warning = ?,
+                preview = COALESCE(preview, ?)
+            WHERE path = ?
+            """,
+            (note, f"missing · {note}", path),
+        )
+        conn.commit()
+
+
+def requeue_interrupted_jobs() -> int:
+    """After crash/restart: running jobs become pending again.
+
+    When a checkpoint has last_path, merge it into payload as resume_after so
+    the next run can continue the folder walk.
+    """
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT id, payload_json, checkpoint_json FROM jobs WHERE state = 'running'"
+        ).fetchall()
+        for row in rows:
+            payload = {}
+            checkpoint = {}
+            try:
+                payload = json.loads(row["payload_json"] or "{}")
+            except json.JSONDecodeError:
+                payload = {}
+            try:
+                checkpoint = json.loads(row["checkpoint_json"] or "{}")
+            except json.JSONDecodeError:
+                checkpoint = {}
+            last = checkpoint.get("last_path") or checkpoint.get("resume_after")
+            if last and not payload.get("resume_after"):
+                payload["resume_after"] = last
+                conn.execute(
+                    "UPDATE jobs SET payload_json = ? WHERE id = ?",
+                    (json.dumps(payload, ensure_ascii=False), row["id"]),
+                )
         cur = conn.execute(
             """
             UPDATE jobs SET state = 'pending', error = COALESCE(error, 'interrupted'),
@@ -423,6 +476,33 @@ def requeue_interrupted_jobs() -> int:
         )
         conn.commit()
         return int(cur.rowcount or 0)
+
+
+def get_job(job_id: int) -> dict | None:
+    with connect() as conn:
+        row = conn.execute(
+            """
+            SELECT id, type, payload_json, state, attempts, error, created_at, updated_at,
+                   progress_json, checkpoint_json, log_json
+            FROM jobs WHERE id = ?
+            """,
+            (job_id,),
+        ).fetchone()
+    if not row:
+        return None
+    item = dict(row)
+    for key, dest in (
+        ("payload_json", "payload"),
+        ("progress_json", "progress"),
+        ("checkpoint_json", "checkpoint"),
+        ("log_json", "log"),
+    ):
+        raw = item.pop(key, None)
+        try:
+            item[dest] = json.loads(raw or ("[]" if dest == "log" else "{}"))
+        except json.JSONDecodeError:
+            item[dest] = [] if dest == "log" else {}
+    return item
 
 
 def move_file_path(old_path: str, new_path: str, *, name: str | None = None) -> bool:
@@ -502,6 +582,26 @@ def files_by_content_hash(content_hash: str) -> list[str]:
             (content_hash,),
         ).fetchall()
     return [row["path"] for row in rows]
+
+
+def files_by_phash(phash: str, *, max_distance: int = 5, exclude_path: str | None = None) -> list[str]:
+    """Near-duplicate image paths by perceptual hash (Hamming distance)."""
+    if not phash:
+        return []
+    from local_rag.hashing import hamming_distance_hex
+
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT path, phash FROM files WHERE phash IS NOT NULL AND phash != ''"
+        ).fetchall()
+    out = []
+    for row in rows:
+        other = row["path"]
+        if exclude_path and other == exclude_path:
+            continue
+        if hamming_distance_hex(phash, row["phash"] or "") <= max_distance:
+            out.append(other)
+    return out
 
 
 def replace_relations(rows: list[dict]) -> None:
@@ -720,12 +820,36 @@ def _keep_confident(hits: list[dict], k: int, query_terms: set[str] | None = Non
 
 
 def _fts_query(query: str) -> str:
-    """Build a safe FTS5 MATCH string from free text."""
-    terms = re.findall(r"[A-Za-z0-9_]{2,}", query or "")
-    cleaned = []
+    """Build a safe FTS5 MATCH string from free text.
+
+    Supports quoted phrases and email-like identifiers (keeps @ . _).
+    """
+    raw = query or ""
+    parts: list[str] = []
+    # Quoted phrases → FTS phrase queries.
+    for phrase in re.findall(r'"([^"]{2,80})"|“([^”]{2,80})”', raw):
+        text = (phrase[0] or phrase[1]).strip()
+        if text:
+            safe = text.replace('"', " ")
+            parts.append(f'"{safe}"')
+    # Emails / dotted identifiers.
+    for email in re.findall(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", raw):
+        parts.append(f'"{email}"')
+    # Remaining tokens.
+    stripped = re.sub(r'"[^"]+"|“[^”]+”', " ", raw)
+    stripped = re.sub(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", " ", stripped)
+    terms = re.findall(r"[A-Za-z0-9_]{2,}", stripped)
     for term in terms[:12]:
-        cleaned.append(f'"{term}"')
-    return " OR ".join(cleaned)
+        parts.append(f'"{term}"')
+    # Deduplicate while preserving order.
+    seen = set()
+    cleaned = []
+    for part in parts:
+        if part in seen:
+            continue
+        seen.add(part)
+        cleaned.append(part)
+    return " OR ".join(cleaned[:16])
 
 
 def fts_search(query: str, k: int = 30, allowed_paths: set[str] | None = None) -> list[dict]:
@@ -792,7 +916,8 @@ def next_job(states: tuple[str, ...] = ("pending",)) -> dict | None:
     with connect() as conn:
         row = conn.execute(
             f"""
-            SELECT id, type, payload_json, state, attempts, error, created_at, updated_at
+            SELECT id, type, payload_json, state, attempts, error, created_at, updated_at,
+                   progress_json, checkpoint_json, log_json
             FROM jobs
             WHERE state IN ({placeholders})
             ORDER BY id ASC
@@ -803,14 +928,30 @@ def next_job(states: tuple[str, ...] = ("pending",)) -> dict | None:
     if not row:
         return None
     item = dict(row)
-    try:
-        item["payload"] = json.loads(item.pop("payload_json") or "{}")
-    except json.JSONDecodeError:
-        item["payload"] = {}
+    for key, dest in (
+        ("payload_json", "payload"),
+        ("progress_json", "progress"),
+        ("checkpoint_json", "checkpoint"),
+        ("log_json", "log"),
+    ):
+        raw = item.pop(key, None)
+        try:
+            item[dest] = json.loads(raw or ("[]" if dest == "log" else "{}"))
+        except json.JSONDecodeError:
+            item[dest] = [] if dest == "log" else {}
     return item
 
 
-def update_job(job_id: int, *, state: str | None = None, error: str | None = None, bump_attempts: bool = False) -> None:
+def update_job(
+    job_id: int,
+    *,
+    state: str | None = None,
+    error: str | None = None,
+    bump_attempts: bool = False,
+    progress: dict | None = None,
+    checkpoint: dict | None = None,
+    log_tail: list[str] | None = None,
+) -> None:
     with connect() as conn:
         row = conn.execute("SELECT attempts FROM jobs WHERE id = ?", (job_id,)).fetchone()
         if not row:
@@ -827,6 +968,15 @@ def update_job(job_id: int, *, state: str | None = None, error: str | None = Non
         if bump_attempts:
             fields.append("attempts = ?")
             values.append(attempts)
+        if progress is not None:
+            fields.append("progress_json = ?")
+            values.append(json.dumps(progress, ensure_ascii=False))
+        if checkpoint is not None:
+            fields.append("checkpoint_json = ?")
+            values.append(json.dumps(checkpoint, ensure_ascii=False))
+        if log_tail is not None:
+            fields.append("log_json = ?")
+            values.append(json.dumps(log_tail[-100:], ensure_ascii=False))
         values.append(job_id)
         conn.execute(f"UPDATE jobs SET {', '.join(fields)} WHERE id = ?", values)
         conn.commit()
@@ -836,7 +986,8 @@ def list_jobs(limit: int = 50) -> list[dict]:
     with connect() as conn:
         rows = conn.execute(
             """
-            SELECT id, type, payload_json, state, attempts, error, created_at, updated_at
+            SELECT id, type, payload_json, state, attempts, error, created_at, updated_at,
+                   progress_json, checkpoint_json, log_json
             FROM jobs
             ORDER BY id DESC
             LIMIT ?
@@ -846,11 +997,17 @@ def list_jobs(limit: int = 50) -> list[dict]:
     out = []
     for row in rows:
         item = dict(row)
-        try:
-            item["payload"] = json.loads(item.pop("payload_json") or "{}")
-        except json.JSONDecodeError:
-            item["payload"] = {}
-            item.pop("payload_json", None)
+        for key, dest in (
+            ("payload_json", "payload"),
+            ("progress_json", "progress"),
+            ("checkpoint_json", "checkpoint"),
+            ("log_json", "log"),
+        ):
+            raw = item.pop(key, None)
+            try:
+                item[dest] = json.loads(raw or ("[]" if dest == "log" else "{}"))
+            except json.JSONDecodeError:
+                item[dest] = [] if dest == "log" else {}
         out.append(item)
     return out
 
@@ -1106,3 +1263,30 @@ def ensure_chats_migrated() -> dict:
             "attached": attached,
         }
 
+
+
+def index_model_versions() -> dict:
+    """Report embedding model id and schema version recorded in SQLite meta."""
+    conn = connect()
+    try:
+        rows = {r["key"]: r["value"] for r in conn.execute("SELECT key, value FROM meta").fetchall()}
+    finally:
+        conn.close()
+    embed = rows.get("model") or rows.get("embed_model") or MODEL_ID
+    schema = rows.get("schema_version") or "3"
+    if "schema_version" not in rows:
+        conn = connect()
+        try:
+            conn.execute(
+                "INSERT INTO meta(key, value) VALUES('schema_version', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (schema,),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+    return {
+        "embed_model": embed,
+        "schema_version": schema,
+        "meta": {k: rows[k] for k in sorted(rows) if k in {"model", "embed_model", "schema_version", "chats_migrated_v1"}},
+    }

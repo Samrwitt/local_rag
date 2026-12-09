@@ -30,10 +30,17 @@ def score_candidate(candidate: dict, query_lang: str) -> float:
         legacy = float(candidate.get("legacy_score") or 0.0)
         bm25_raw = float(candidate.get("bm25_score") or 0.0)
         bm25 = min(1.0, bm25_raw / 6.0)
-        name_overlap = float(candidate.get("name_overlap") or 0.0)
+        name_overlap = float(
+            candidate.get("title_match")
+            or candidate.get("name_overlap")
+            or 0.0
+        )
         conf = 0.45 * dense + 0.25 * min(1.0, legacy) + 0.30 * bm25
-        if name_overlap >= 0.5:
-            conf = max(conf, 0.42 + 0.4 * name_overlap)
+        # Filename/title match is decisive for "passport", "Messi", etc.
+        if name_overlap >= 0.7:
+            conf = max(conf, 0.78 + 0.2 * name_overlap)
+        elif name_overlap >= 0.5:
+            conf = max(conf, 0.50 + 0.4 * name_overlap)
         if bm25_raw >= 2.5 and dense >= 0.15:
             conf = max(conf, 0.42)
         if candidate.get("rerank_score") is not None:

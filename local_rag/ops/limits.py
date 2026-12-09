@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import os
 
-EXTRACTOR_REV = "15"
+EXTRACTOR_REV = "16"
 
 # None / 0 = unlimited discovery. Prefer batching over hard caps.
 def _optional_int(name: str, default: int | None) -> int | None:

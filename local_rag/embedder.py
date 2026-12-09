@@ -23,7 +23,9 @@ _session = None
 _input_ids_name = "input_ids"
 _attention_name = "attention_mask"
 _max_length = 256
-
+# Warm interactive search: cache identical query vectors (bounded).
+_query_cache: dict[str, np.ndarray] = {}
+_QUERY_CACHE_MAX = 64
 
 def _pick_onnx(folder: Path) -> Path:
     """Prefer FP32 for retrieval quality; INT8 when SHELF_EMBED_QUANT=1."""
@@ -129,9 +131,40 @@ def _encode_batch(texts: list[str]) -> tuple[np.ndarray, np.ndarray]:
     return ids, mask
 
 
+def _want_qwen() -> bool:
+    from local_rag.settings import EMBED_BACKEND
+
+    if EMBED_BACKEND in {"qwen", "qwen3", "qwen3_embedding"}:
+        return True
+    if EMBED_BACKEND in {"minilm", "onnx", "legacy"}:
+        return False
+    # auto: Qwen only when explicitly allowed and cached — keeps existing 384-d indexes valid.
+    return os.environ.get("SHELF_USE_QWEN_EMBED", "0") == "1"
+
+
+def active_embedding_backend() -> str:
+    if _want_qwen():
+        try:
+            from local_rag.models.qwen_embed import qwen_embed_available
+
+            if qwen_embed_available():
+                return "qwen3_embedding"
+        except Exception:
+            pass
+    return "minilm_onnx"
+
+
 def embed_texts(texts: list[str], batch_size: int = 32) -> np.ndarray:
     if not texts:
-        return np.zeros((0, 384), dtype=np.float32)
+        dim = 1024 if active_embedding_backend() == "qwen3_embedding" else 384
+        return np.zeros((0, dim), dtype=np.float32)
+    if active_embedding_backend() == "qwen3_embedding":
+        from local_rag.models.qwen_embed import embed_texts_qwen
+
+        arr = embed_texts_qwen(texts, batch_size=min(batch_size, 8))
+        if arr is not None:
+            return arr
+        # Fall through to MiniLM so search never hard-fails.
     _, session = _load()
     vectors = []
     for start in range(0, len(texts), batch_size):
@@ -146,7 +179,16 @@ def embed_texts(texts: list[str], batch_size: int = 32) -> np.ndarray:
 
 
 def embed_query(text: str) -> np.ndarray:
-    return embed_texts([text])[0]
+    key = (text or "").strip()
+    cached = _query_cache.get(key)
+    if cached is not None:
+        return cached.copy()
+    vec = embed_texts([text])[0]
+    if len(_query_cache) >= _QUERY_CACHE_MAX:
+        # Drop an arbitrary old entry (FIFO-ish via insertion order on 3.7+).
+        _query_cache.pop(next(iter(_query_cache)), None)
+    _query_cache[key] = vec
+    return vec.copy()
 
 
 def warm() -> None:
@@ -156,4 +198,4 @@ def warm() -> None:
 
 
 # Re-export for callers that inspect the active id.
-__all__ = ["embed_texts", "embed_query", "warm", "MODEL_ID"]
+__all__ = ["embed_texts", "embed_query", "warm", "MODEL_ID", "active_embedding_backend"]

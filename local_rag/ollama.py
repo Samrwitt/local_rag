@@ -20,7 +20,7 @@ from urllib import error, request
 from local_rag.settings import ROOT
 
 DEFAULT_BASE_URL = "http://127.0.0.1:11434/v1"
-DEFAULT_MODEL = "qwen2.5:3b"
+DEFAULT_MODEL = "qwen3:4b-instruct"
 INSTALL_URL = "https://ollama.com/download"
 
 _lock = threading.Lock()
@@ -127,6 +127,8 @@ def probe_ollama(base_url: str | None = None, timeout: float = 1.5) -> dict:
 
 def _pick_model(models: list[str]) -> str:
     preferred = (
+        "qwen3:4b-instruct",
+        "qwen3:4b",
         "qwen2.5:3b",
         "qwen2.5:7b",
         "llama3.2:3b",

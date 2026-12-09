@@ -17,6 +17,9 @@ PERMISSIONS_PATH = DATA_DIR / "config" / "permissions.json"
 _DEFAULT = {
     "file_modify": False,
     "asked_file_modify": False,
+    # Explicit opt-in before personal evidence is sent to cloud Gemini.
+    "external_llm": False,
+    "asked_external_llm": False,
 }
 
 

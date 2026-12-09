@@ -27,6 +27,7 @@ class DiscoverResult:
     errors: list[str] = field(default_factory=list)
     incomplete: bool = False  # True if walk could not finish cleanly
     truncated: bool = False
+    last_path: str | None = None  # cursor for resume_after on next batch
 
 
 def _is_shelf_tree(path: Path) -> bool:
@@ -111,12 +112,16 @@ def discover(
     on_event=None,
     should_cancel=None,
     include_unsupported: bool = True,
+    resume_after: str | Path | None = None,
 ) -> DiscoverResult:
     """Recursively discover files. Registers all types; never modifies originals.
 
-    Large files are included (metadata later). Empty files are skipped.
-    Permission errors soft-fail. Incomplete walks set incomplete=True so
-    callers must NOT purge missing index rows.
+    Large and empty files are included (metadata registration; content
+    extraction may be deferred). Permission errors soft-fail. Incomplete
+    walks set incomplete=True so callers must NOT purge missing index rows.
+
+    When resume_after is set, walk in the same order and skip files until the
+    cursor path has been seen, then collect the next batch (walk-order resume).
     """
     _ = max_file_bytes  # discovery is not size-gated
     cfg = config or load_crawl_config()
@@ -132,6 +137,13 @@ def discover(
     if not root.is_dir():
         return DiscoverResult(errors=[f"Not a folder: {root}"], incomplete=True)
 
+    cursor = None
+    if resume_after:
+        try:
+            cursor = str(Path(resume_after).expanduser().resolve(strict=False))
+        except OSError:
+            cursor = str(resume_after)
+
     def emit(message: str) -> None:
         if on_event:
             on_event(message)
@@ -141,6 +153,10 @@ def discover(
 
     out = DiscoverResult()
     root_depth = len(root.parts)
+    # Until the resume cursor is observed in walk order, skip file collection.
+    past_cursor = cursor is None
+    if cursor:
+        emit(f"Resuming discovery after {Path(cursor).name}")
 
     try:
         walker = os.walk(root, followlinks=cfg.follow_symlinks)
@@ -161,7 +177,7 @@ def discover(
                 continue
 
             kept_dirs = []
-            for name in list(dirnames):
+            for name in sorted(dirnames):
                 if name.startswith(".") or name.lower() in cfg.exclude_dirs:
                     continue
                 child = Path(dirpath) / name
@@ -195,6 +211,14 @@ def discover(
                 path = Path(dirpath) / name
                 if should_skip(path, config=cfg, explicit=False):
                     continue
+                try:
+                    path_key = str(path.resolve(strict=False))
+                except OSError:
+                    path_key = str(path)
+                if not past_cursor:
+                    if path_key == cursor or str(path) == str(resume_after):
+                        past_cursor = True
+                    continue
                 kind = kind_for(path)
                 if kind is None:
                     if not include_unsupported:
@@ -211,15 +235,16 @@ def discover(
                     out.files.append(
                         DiscoveredFile(path=path, kind=kind, size=0, mtime_ns=0, inode=None, error="permission_denied")
                     )
+                    out.last_path = path_key
                     continue
                 except OSError as exc:
                     out.errors.append(f"{path}: {exc}")
                     out.files.append(
                         DiscoveredFile(path=path, kind=kind, size=0, mtime_ns=0, inode=None, error=str(exc))
                     )
+                    out.last_path = path_key
                     continue
-                if st.st_size == 0:
-                    continue
+                # Empty files stay in the registry (metadata-only); processing skips content.
                 out.files.append(
                     DiscoveredFile(
                         path=path,
@@ -229,6 +254,7 @@ def discover(
                         inode=int(getattr(st, "st_ino", 0) or 0) or None,
                     )
                 )
+                out.last_path = path_key
                 if max_files is not None and len(out.files) >= max_files:
                     out.truncated = True
                     out.incomplete = True
@@ -237,6 +263,20 @@ def discover(
     except OSError as exc:
         out.errors.append(f"Walk interrupted: {exc}")
         out.incomplete = True
+
+    if cursor and not past_cursor:
+        # Cursor vanished (moved/deleted) — restart from beginning rather than empty.
+        emit("Resume cursor not found — rediscovering from start")
+        return discover(
+            root,
+            max_files=max_files,
+            max_file_bytes=max_file_bytes,
+            config=cfg,
+            on_event=on_event,
+            should_cancel=should_cancel,
+            include_unsupported=include_unsupported,
+            resume_after=None,
+        )
 
     return out
 

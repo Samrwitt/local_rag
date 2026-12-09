@@ -28,11 +28,44 @@ def _word_start(text: str, index: int) -> int:
     return space + 1
 
 
+def _split_structure(text: str) -> list[str]:
+    """Split on blank lines and markdown/underline headings while keeping labels."""
+    blocks: list[str] = []
+    current: list[str] = []
+    lines = text.split("\n")
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        next_line = lines[i + 1] if i + 1 < len(lines) else ""
+        is_md = bool(re.match(r"^#{1,6}\s+\S", line))
+        is_underline = bool(line.strip()) and bool(re.match(r"^[-=]{3,}\s*$", next_line))
+        is_label = bool(re.match(r"^[A-Z][A-Za-z0-9 /&-]{2,60}:\s*$", line.strip()))
+        if (is_md or is_underline or is_label) and current:
+            blocks.append("\n".join(current).strip())
+            current = []
+        current.append(line)
+        if is_underline:
+            current.append(next_line)
+            i += 2
+            blocks.append("\n".join(current).strip())
+            current = []
+            continue
+        if line.strip() == "" and current:
+            blocks.append("\n".join(current).strip())
+            current = []
+        i += 1
+    if current:
+        blocks.append("\n".join(current).strip())
+    return [b for b in blocks if b]
+
+
 def chunk_text(text: str, size: int = 900, overlap: int = 150) -> list[str]:
     text = normalize(text)
     if not text:
         return []
-    paragraphs = [part.strip() for part in re.split(r"\n\s*\n", text) if part.strip()]
+    paragraphs = _split_structure(text)
+    if len(paragraphs) <= 1:
+        paragraphs = [part.strip() for part in re.split(r"\n\s*\n", text) if part.strip()]
     chunks: list[str] = []
     current = ""
     for para in paragraphs:

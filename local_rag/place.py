@@ -291,6 +291,7 @@ def interpret_place(
     *,
     path_name: str = "",
     gps_country: str | None = None,
+    gps_city: str | None = None,
 ) -> PlaceInfo:
     """Interpret OCR/document text into place and trip metadata."""
     info = PlaceInfo()
@@ -304,6 +305,9 @@ def interpret_place(
     if gps_country:
         info.country = gps_country
         info.place_source = "gps"
+    if gps_city:
+        info.city = gps_city
+        info.place_source = "gps" if info.place_source in {None, "gps"} else "both"
 
     # Path cues are trusted. Body cues are ignored for project meta docs.
     city = _find_city(path_lower, prefer_path=True)

@@ -51,6 +51,17 @@ def rerank(question: str, candidates: list[dict], text_key: str = "text", top_k:
     """Score (question, candidate) pairs. Falls back to input order if unavailable."""
     if not candidates:
         return []
+    # Prefer approved Qwen3-Reranker when cached / enabled.
+    try:
+        from local_rag.models.qwen_rerank import qwen_rerank_available, rerank_qwen
+
+        if qwen_rerank_available() and (
+            os.environ.get("SHELF_ENABLE_QWEN_RERANK", "1") == "1"
+            or ENABLE_RERANKER
+        ):
+            return rerank_qwen(question, candidates, text_key=text_key, top_k=top_k)
+    except Exception:
+        pass
     tokenizer, model = _load()
     if tokenizer is None or model is None:
         for cand in candidates:

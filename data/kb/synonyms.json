@@ -4,5 +4,21 @@
   "pain": ["ache", "cramp", "ህመም"],
   "relieve": ["ease", "reduce", "help", "ማስታገስ", "ማርገብ"],
   "መንስኤ": ["cause", "why"],
-  "ህመም": ["pain", "cramps"]
+  "ህመም": ["pain", "cramps"],
+  "photo": ["photos", "picture", "pictures", "pic", "pics", "image", "images", "ፎቶ"],
+  "photos": ["photo", "pictures", "images", "pics", "ፎቶዎች"],
+  "video": ["videos", "clip", "clips", "movie", "vedio"],
+  "pdf": ["pdfs", "document", "documents"],
+  "trip": ["travel", "vacation", "holiday", "journey", "ጉዞ"],
+  "italy": ["italian", "italia", "rome", "roma"],
+  "rome": ["roma", "italy"],
+  "dubai": ["dubi", "uae"],
+  "passport": ["pasport", "passports", "ፓስፖርት"],
+  "receipt": ["invoice", "reciept", "bill"],
+  "cv": ["resume", "curriculum"],
+  "where": ["wer", "location", "find"],
+  "ፎቶ": ["photo", "picture", "image"],
+  "ጉዞ": ["trip", "travel"],
+  "አዲስ": ["addis"],
+  "አበባ": ["ababa"]
 }

@@ -71,6 +71,29 @@ def _pair_score(a: dict, b: dict) -> Relation | None:
         score += 0.25
         reasons.append("similar filenames")
 
+    # Perceptual near-duplicates (images) — keep separate paths, strong relation.
+    try:
+        import json as _json
+        from local_rag.hashing import hamming_distance_hex
+
+        def _phash_of(row: dict) -> str:
+            if row.get("phash"):
+                return str(row["phash"]).strip()
+            raw = row.get("enrichment_json") or ""
+            if not raw:
+                return ""
+            data = _json.loads(raw) if isinstance(raw, str) else (raw or {})
+            return str(((data.get("hashes") or {}).get("phash")) or "").strip()
+
+        phash_a = _phash_of(a)
+        phash_b = _phash_of(b)
+        if phash_a and phash_b and hamming_distance_hex(phash_a, phash_b) <= 5:
+            score += 0.6
+            strong += 1
+            reasons.append("similar perceptual hash")
+    except Exception:
+        pass
+
     country_a = (a.get("country") or "").strip()
     country_b = (b.get("country") or "").strip()
     city_a = (a.get("city") or "").strip()
@@ -185,7 +208,7 @@ def _pair_score(a: dict, b: dict) -> Relation | None:
         return None
 
     relation_type = "trip" if (same_country or same_city) and (days is not None and days <= 45 or shared_roles & trip_roles) else "subject"
-    if "same filename stem" in reasons:
+    if "same filename stem" in reasons or "similar perceptual hash" in reasons:
         relation_type = "duplicate"
     return Relation(
         path_a=a["path"],

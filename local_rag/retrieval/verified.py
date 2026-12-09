@@ -29,6 +29,71 @@ def re_search_generic_media(normalized: str) -> bool:
     )
 
 
+# Filler words that dilute filename/title matching in natural questions.
+_TITLE_STOP = {
+    "a", "an", "the", "and", "or", "of", "to", "in", "on", "for", "from", "with",
+    "about", "what", "when", "where", "who", "how", "did", "do", "does", "is",
+    "are", "was", "were", "my", "me", "i", "you", "your", "our", "this", "that",
+    "these", "those", "into", "over", "under", "than", "then", "also", "any",
+    "have", "has", "had", "write", "wrote", "written", "tell", "show", "find",
+    "please", "can", "could", "would", "should", "there", "here", "attached",
+    "attach", "file", "files", "folder", "chat", "library", "photo", "photos",
+    "picture", "pictures", "image", "images", "pic", "document", "documents",
+    "pdf", "pdfs", "video", "videos", "called", "named", "like", "looking",
+    "look", "see", "got", "get", "want", "need", "some", "something", "one",
+}
+
+
+def _title_query_terms(text: str) -> set[str]:
+    """Content-bearing tokens used for filename/title matching."""
+    return {
+        t
+        for t in re.findall(r"[a-z0-9]{3,}", (text or "").lower().replace("_", " ").replace("-", " "))
+        if t not in _TITLE_STOP
+    }
+
+
+def title_match_score(query: str, filename: str) -> float:
+    """How well a filename/title matches the ask. Prefer exact title tokens.
+
+    Examples:
+      "is there a passport attached?" + passport.jpg → ~1.0
+      "Messi photos" + Messi_Grayscale.png → high
+      "passport" + tempo.jpg → 0.0
+    """
+    q_terms = _title_query_terms(query)
+    if not q_terms or not filename:
+        return 0.0
+    stem = Path(filename).stem.lower().replace("_", " ").replace("-", " ")
+    name_l = filename.lower()
+    name_terms = set(re.findall(r"[a-z0-9]{3,}", stem))
+    if not name_terms:
+        return 0.0
+
+    # Exact token hits in the filename (passport ∈ passport.jpg).
+    hits = q_terms & name_terms
+    # Also count query tokens that appear as substrings of the stem
+    # (e.g. costsharing ∈ Samrawit_Kahsay_costsharing).
+    for qt in q_terms:
+        if len(qt) >= 4 and qt in stem.replace(" ", ""):
+            hits.add(qt)
+
+    if not hits:
+        return 0.0
+
+    # Full stem equals a query token → decisive.
+    stem_compact = re.sub(r"[^a-z0-9]+", "", stem)
+    for qt in q_terms:
+        if stem_compact == qt or stem_compact.startswith(qt) and len(qt) >= 5:
+            return 1.0
+
+    # Fraction of distinctive query terms covered by the title, with a floor
+    # when at least one strong title token matched.
+    coverage = len(hits) / max(1, len(q_terms))
+    strength = max(len(t) for t in hits) / 10.0
+    return min(1.0, max(0.72, 0.55 * coverage + 0.45 * min(1.0, strength) + 0.25 * coverage))
+
+
 def _apply_clip_boost(question: str, prepared, meta_by_id: dict, dense_scored: list) -> None:
     """If CLIP vectors exist, lift image chunks that match the query visually."""
     norm = (prepared.normalized or question or "").lower()
@@ -155,10 +220,8 @@ def _doc_candidates(
         return dense_ranking, lexical_ranking, legacy_ranking, fts_ranking, meta_by_id
 
     qvec = embed_query(prepared.normalized or question).astype(np.float32)
-    query_terms = {
-        t for t in re.findall(r"[a-z0-9]{3,}", (prepared.normalized or question).lower())
-        if t not in {"the", "and", "for", "with", "from", "that", "this", "have", "what", "when", "where", "your", "you"}
-    }
+    query_blob = prepared.normalized or question
+    query_terms = _title_query_terms(query_blob)
     # Batch dense similarity (FAISS when installed and corpus is large enough).
     dense_hits = {doc_id: score for doc_id, score in index.scores(qvec)}
     dense_scored = []
@@ -187,8 +250,10 @@ def _doc_candidates(
             "lang": prepared.language,
         }
         meta_by_id[doc_id] = meta
-        name_terms = set(re.findall(r"[a-z0-9]{3,}", name.lower().replace("_", " ").replace("-", " ")))
-        name_overlap = (len(query_terms & name_terms) / len(query_terms)) if query_terms else 0.0
+        # Filename/title is a first-class signal (passport.jpg for "passport").
+        name_overlap = title_match_score(query_blob, name)
+        meta["name_overlap"] = name_overlap
+        meta["title_match"] = name_overlap
         if doc_id in dense_hits:
             cos = dense_hits[doc_id]
             # Soft metadata boosts for trip-style filters + filename overlap.
@@ -199,14 +264,20 @@ def _doc_candidates(
                 boost += 0.03
             if hints.get("city") and (row["city"] or "").lower() == str(hints["city"]).lower():
                 boost += 0.03
-            if name_overlap >= 0.4:
-                boost += 0.08 * name_overlap
+            if name_overlap >= 0.5:
+                # Strong title hit should outrank weak semantic neighbors.
+                boost += 0.18 + 0.22 * name_overlap
+            elif name_overlap >= 0.35:
+                boost += 0.10 * name_overlap
             dense_scored.append((doc_id, cos + boost))
             meta["dense_score"] = cos
-            meta["name_overlap"] = name_overlap
-        if name_overlap >= 0.5 and row["ordinal"] == 0:
+        elif name_overlap >= 0.7 and row["ordinal"] == 0:
+            # Title-only hit even if dense index missed this chunk id.
+            dense_scored.append((doc_id, 0.55 + 0.4 * name_overlap))
+            meta["dense_score"] = meta.get("dense_score") or 0.0
+        if name_overlap >= 0.55 and row["ordinal"] == 0:
             name_scored.append((doc_id, name_overlap))
-            meta["legacy_score"] = max(float(meta.get("legacy_score") or 0.0), 0.55 + 0.4 * name_overlap)
+            meta["legacy_score"] = max(float(meta.get("legacy_score") or 0.0), 0.65 + 0.35 * name_overlap)
         lex_docs.append(LexDoc(doc_id=doc_id, text=f"{name}\n{text}", meta=meta))
 
     # CLIP visual boost for image chunks when the query is photo-ish.
@@ -369,6 +440,114 @@ def _is_greeting(question: str) -> bool:
     )
 
 
+def _wants_library_stats(question: str) -> bool:
+    q = (question or "").lower()
+    patterns = (
+        r"\bhow many\b.+\b(files?|pdfs?|photos?|images?|videos?|docs?|documents?)\b",
+        r"\b(count|number) of\b.+\b(files?|pdfs?|photos?|images?|videos?)\b",
+        r"\bhow much\b.+\b(pdf|storage|disk|space)\b",
+        r"\btotal (size|storage|disk)\b",
+        r"\b(stats|statistics|breakdown)\b.+\b(library|index|files?)\b",
+        r"\bhow many pdf i have\b",
+    )
+    return any(re.search(pat, q) for pat in patterns)
+
+
+def _library_stats_answer(files: list[dict] | None, question: str, language: str) -> tuple[str, list[dict]]:
+    from local_rag.analytics import format_stats_answer, library_stats
+
+    allowed = {f.get("path") for f in (files or []) if f.get("path")} if files is not None else None
+    # Narrow by kind keywords when asked specifically.
+    q = (question or "").lower()
+    kind_map = {
+        "pdf": "pdf",
+        "photo": "image",
+        "photos": "image",
+        "image": "image",
+        "images": "image",
+        "video": "video",
+        "videos": "video",
+        "audio": "audio",
+        "doc": "docx",
+        "docs": "docx",
+        "document": "docx",
+        "documents": "docx",
+    }
+    want_kind = None
+    for word, kind in kind_map.items():
+        if re.search(rf"\b{re.escape(word)}\b", q):
+            want_kind = kind
+            break
+    stats = library_stats(allowed_paths=allowed)
+    if want_kind:
+        count = int((stats.get("kinds") or {}).get(want_kind, 0))
+        label = want_kind
+        if language == "am":
+            answer = f"በዚህ ክልል {count} የ{label} ፋይሎች ተመዝግበዋል።"
+        else:
+            answer = f"There are {count} indexed {label} file(s) in this scope."
+        cov = stats.get("coverage") or {}
+        if language == "am":
+            answer += (
+                f" አጠቃላይ ሽፋን — ቀን {cov.get('date', 0):.0%}፣ አገር {cov.get('country', 0):.0%}።"
+            )
+        else:
+            answer += (
+                f" Overall library coverage — dates {cov.get('date', 0):.0%}, "
+                f"countries {cov.get('country', 0):.0%}."
+            )
+    else:
+        answer = format_stats_answer(stats)
+        if language == "am":
+            answer = (
+                f"በመረጃ ጎታው {stats['file_count']} ፋይሎች አሉ "
+                f"(መጠን በግምት {_format_bytes(stats.get('total_size_bytes'))})።"
+            )
+    sources = [
+        {
+            "path": "(library stats)",
+            "name": "Indexed library",
+            "text": answer,
+            "source_type": "stats",
+        }
+    ]
+    return answer, sources
+
+
+def _looks_like_general_knowledge(question: str) -> bool:
+    """True for trivia / world-knowledge prompts that should not invent answers."""
+    q = (question or "").strip().lower()
+    if not q:
+        return False
+    # Explicit file cues override trivia detection (e.g. "capital of France in my notes").
+    if re.search(
+        r"\b(my|our)\b.+\b(file|files|folder|photo|photos|doc|docs|pdf|note|notes)\b"
+        r"|\b(in|from)\b.+\b(my|our)\b.+\b(file|files|folder|library|chat|notes)\b"
+        r"|\bfind\b.+\b(file|pdf|photo|document)\b"
+        r"|\bcapitals\.json\b",
+        q,
+    ):
+        return False
+    patterns = (
+        r"\bwhat is the capital of\b",
+        r"\bwho (is|was|invented|discovered)\b",
+        r"\bwhat is the (population|height|distance|speed) of\b",
+        r"\bdefine\b.+\b(word|term|concept)?\b",
+        r"\bmeaning of\b",
+        r"\bwhen (was|did)\b.+\b(born|invented|founded|war)\b",
+    )
+    return any(re.search(pat, q) for pat in patterns)
+
+
+def _general_knowledge_answer(language: str) -> str:
+    if language == "am":
+        return "አጠቃላይ የዓለም እውቀት ጥያቄዎችን አልመልስም። ስለ የእርስዎ ፋይሎች ይጠይቁ።"
+    return (
+        "I don't answer general world knowledge questions. "
+        "Ask about your own files — for example a receipt, photo, or document name."
+    )
+
+
 def _wants_chat_overview(question: str) -> bool:
     """True for 'what's in this chat/folder' / list-all style questions."""
     q = (question or "").lower().strip()
@@ -443,7 +622,7 @@ def _format_bytes(size: int | float | None) -> str:
 
 def _scene_tags_from_preview(preview: str | None) -> str:
     text = preview or ""
-    m = re.search(r"Visual scene tags:\s*(.+)", text, re.I)
+    m = re.search(r"Visual scene tags(?:\s*\(inferred[^)]*\))?:\s*(.+)", text, re.I)
     if m:
         return m.group(1).strip()
     return ""
@@ -1139,13 +1318,17 @@ def _focused_file_answer(files: list[dict], question: str, language: str) -> tup
             if folder:
                 bits.append(f"in your {folder} folder")
             lines.append(_sentence_case(", ".join(bits)) + ".")
-            if want_content:
+            if want_content and kind not in {"image"}:
                 preview = (f.get("preview") or "").strip()
                 summary = _extractive_about_summary(preview, max_sentences=3, max_chars=420) if preview else ""
-                if summary:
+                # Skip OCR gibberish (few real words).
+                words = re.findall(r"[A-Za-z]{3,}", summary or "")
+                if summary and len(words) >= 8:
                     lines.append(summary)
-                else:
-                    lines.append("Open it below to see what’s inside.")
+                elif kind in {"pdf", "docx", "text"}:
+                    lines.append("Open it below to read what’s inside.")
+            elif want_content and kind == "image":
+                lines.append("Open the photo below to view it.")
     if language == "am" and not lines:
         return "ስለዚያ ፋይል ተጨማሪ ዝርዝር አልተገኘም።", sources
     return "\n".join(lines).strip(), sources
@@ -1207,6 +1390,33 @@ def retrieve_verified(
         resolved["resolved_question"],
         intent_hints=[resolved["intent"]] if resolved.get("intent") else None,
     )
+
+    # Trivia with no file cue: abstain before coincidental filename hits (e.g. capitals.json).
+    if _looks_like_general_knowledge(resolved.get("resolved_question") or question):
+        gk_msg = _general_knowledge_answer(prepared.language)
+        conversation.remember(
+            session,
+            intent="general_knowledge",
+            category=None,
+            entry_id=None,
+            language=prepared.language,
+            question=question,
+            answer_preview=gk_msg,
+        )
+        return {
+            "question": question,
+            "resolved_question": resolved["resolved_question"],
+            "answer": gk_msg,
+            "sources": [],
+            "abstained": True,
+            "confidence": 0.0,
+            "language": prepared.language,
+            "intent": "general_knowledge",
+            "session_id": session.session_id,
+            "chat_id": chat_id or session.session_id,
+            "llm_used": False,
+            "stages": {"conversation": resolved, "general_knowledge": True},
+        }
 
     if allowed_paths is not None and len(allowed_paths) == 0:
         empty_msg = (
@@ -1374,6 +1584,39 @@ def retrieve_verified(
             "chat_id": chat_id or session.session_id,
             "llm_used": False,
             "stages": {"conversation": resolved, "file_metadata": True},
+        }
+
+    # Exact counts / size breakdowns via SQL stats (not semantic top-k).
+    if _wants_library_stats(resolved["resolved_question"] or question) and not resolved.get(
+        "used_context"
+    ):
+        scoped = scoped_files if scoped_files is not None else store.list_files()
+        stats_answer, stats_sources = _library_stats_answer(
+            scoped, resolved["resolved_question"] or question, prepared.language
+        )
+        conversation.remember(
+            session,
+            intent="library_stats",
+            category=None,
+            entry_id=None,
+            language=prepared.language,
+            question=question,
+            answer_preview=stats_answer,
+            sources=stats_sources,
+        )
+        return {
+            "question": question,
+            "resolved_question": resolved["resolved_question"],
+            "answer": stats_answer,
+            "sources": stats_sources,
+            "abstained": False,
+            "confidence": 0.95,
+            "language": prepared.language,
+            "intent": "library_stats",
+            "session_id": session.session_id,
+            "chat_id": chat_id or session.session_id,
+            "llm_used": False,
+            "stages": {"conversation": resolved, "library_stats": True},
         }
 
     # "What's in this folder / general contents" → inventory of chat files.
@@ -1635,6 +1878,9 @@ def retrieve_verified(
     generic_media_early = bool(kind_filter and re_search_generic_media(prepared.normalized))
     for cand in reranked:
         cand["confidence"] = confidence.score_candidate(cand, prepared.language)
+        title_m = float(cand.get("title_match") or cand.get("name_overlap") or 0.0)
+        if title_m >= 0.7:
+            cand["confidence"] = min(1.0, max(float(cand["confidence"]), 0.82 + 0.15 * title_m))
         if kind_filter and cand.get("kind") == kind_filter:
             bump = 0.12 if generic_media_early else 0.08
             cand["confidence"] = min(1.0, max(float(cand["confidence"]), 0.45 if generic_media_early else 0.0) + bump)
@@ -1765,6 +2011,13 @@ def retrieve_verified(
 
     pool = selected_pool if (validation.ok and selected_pool) else []
     if fileish and pool and not content_q:
+        # Prefer files whose titles match the ask before diversifying.
+        titled = [
+            c for c in pool
+            if float(c.get("title_match") or c.get("name_overlap") or 0.0) >= 0.7
+        ]
+        if titled:
+            pool = titled + [c for c in pool if c not in titled]
         pool = _diversify_by_file(pool, max(k, 8))
     elif fileish and pool and content_q:
         # Keep multiple chunks from the best document instead of one-per-file mix.
@@ -1839,10 +2092,20 @@ def retrieve_verified(
     sources = _dedupe_hits(pool[:k] if pool else [])
     sources = attach_explanations(resolved["resolved_question"], sources)
     if fileish and sources and not content_q:
-        sources = expand_with_relations(sources, limit_extra=3)
-        sources = attach_explanations(resolved["resolved_question"], sources)
-        sources = _diversify_by_file(sources, max(k + 3, k))
-        sources = _dedupe_hits(sources)
+        # If the ask clearly names a file/title (passport, YOLO, Messi…),
+        # keep title hits and do not pad with loosely related folder mates.
+        title_hits = [
+            s for s in sources
+            if float(s.get("title_match") or s.get("name_overlap") or 0.0) >= 0.7
+        ]
+        if title_hits:
+            sources = _diversify_by_file(title_hits, max(k, 3))
+            sources = _dedupe_hits(sources)
+        else:
+            sources = expand_with_relations(sources, limit_extra=3)
+            sources = attach_explanations(resolved["resolved_question"], sources)
+            sources = _diversify_by_file(sources, max(k + 3, k))
+            sources = _dedupe_hits(sources)
 
     answer_intent = resolved.get("intent")
     if validation.ok and pool:
@@ -1890,11 +2153,20 @@ def retrieve_verified(
             )
     else:
         answer = (
-            "I couldn’t find a clear answer in the files attached to this chat. "
+            "I couldn't find a clear answer in the files attached to this chat. "
             "Try rephrasing the question, or add the relevant files here."
             if prepared.language != "am"
             else "ከዚህ ውይይት ፋይሎች ግልጽ መልስ አላገኘሁም። ጥያቄውን በሌላ መልኩ ይሞክሩ ወይም ተገቢ ፋይሎችን ያክሉ።"
         )
+        # Trivia / world-knowledge questions: redirect to the user's own files.
+        if _looks_like_general_knowledge(question) and not sources:
+            answer = (
+                "I don't answer general world knowledge questions. "
+                "Ask about your own files — for example a receipt, photo, or document name."
+                if prepared.language != "am"
+                else "አጠቃላይ የዓለም እውቀት ጥያቄዎችን አልመልስም። ስለ የእርስዎ ፋይሎች ይጠይቁ።"
+            )
+            answer_intent = "general_knowledge"
         if validation.emergency:
             answer = (
                 "This may need urgent medical care. Please contact a clinician or emergency services."

@@ -57,6 +57,8 @@ _job = {
         "failed": 0,
         "unchanged": 0,
         "skipped": 0,
+        "incomplete": 0,
+        "coverage_gaps": 0,
     },
 }
 
@@ -70,6 +72,10 @@ def _empty_progress() -> dict:
         "failed": 0,
         "unchanged": 0,
         "skipped": 0,
+        "incomplete": 0,
+        "coverage_gaps": 0,
+        "reasons": {},
+        "last_path": None,
     }
 
 
@@ -101,6 +107,18 @@ def _set_progress(update: dict) -> None:
     with _job_lock:
         prog = dict(_job.get("progress") or _empty_progress())
         for key, value in update.items():
+            if key == "reasons" and isinstance(value, dict):
+                merged = dict(prog.get("reasons") or {})
+                for reason, count in value.items():
+                    try:
+                        merged[str(reason)] = int(count)
+                    except (TypeError, ValueError):
+                        continue
+                prog["reasons"] = merged
+                continue
+            if key == "last_path":
+                prog["last_path"] = value
+                continue
             if key in prog:
                 try:
                     prog[key] = int(value)
@@ -112,6 +130,17 @@ def _set_progress(update: dict) -> None:
 @app.on_event("startup")
 def _warm_models() -> None:
     def run():
+        try:
+            from local_rag.ops.hardware import apply_env_defaults
+
+            applied = apply_env_defaults()
+            if applied.get("applied"):
+                _log(
+                    f"Hardware profile {applied['resources'].get('profile')}: "
+                    + ", ".join(f"{k}={v}" for k, v in applied["applied"].items())
+                )
+        except Exception:
+            pass
         try:
             n = store.requeue_interrupted_jobs()
             if n:
@@ -184,6 +213,8 @@ class IndexRequest(BaseModel):
     purge_missing: bool = False
     watch: bool = False
     chat_id: str | None = None
+    # Continue a truncated folder walk from a prior checkpoint last_path.
+    resume_after: str | None = None
 
 
 class QueryRequest(BaseModel):
@@ -240,12 +271,15 @@ class CrawlConfigUpdate(BaseModel):
 class PermissionsUpdate(BaseModel):
     file_modify: bool | None = None
     asked_file_modify: bool | None = None
+    external_llm: bool | None = None
+    asked_external_llm: bool | None = None
 
 
 class RenameRequest(BaseModel):
     items: list[dict] = Field(default_factory=list)
     session_id: str | None = None
-    confirm: bool = True
+    # Default false — first call returns a plan for explicit confirmation.
+    confirm: bool = False
 
 
 def _log(message: str) -> None:
@@ -270,6 +304,12 @@ def info():
     migration = store.ensure_chats_migrated()
     files = store.list_files()
     prefs = public_settings()
+    try:
+        from local_rag.ops.hardware import detect_resources
+
+        hardware = detect_resources()
+    except Exception:
+        hardware = None
     return {
         "name": "Shelf",
         "indexed_files": len(files),
@@ -281,6 +321,11 @@ def info():
         "permissions": load_permissions(),
         "default_chat_id": migration.get("default_chat_id"),
         "settings": prefs,
+        "hardware": hardware,
+        "versions": {
+            "embedding_model": MODEL_ID,
+            "extractor_rev": __import__("local_rag.ops.limits", fromlist=["EXTRACTOR_REV"]).EXTRACTOR_REV,
+        },
     }
 
 
@@ -448,6 +493,8 @@ def set_permissions(body: PermissionsUpdate):
     update = {k: v for k, v in body.model_dump().items() if v is not None}
     if "file_modify" in update:
         update["asked_file_modify"] = True
+    if "external_llm" in update:
+        update["asked_external_llm"] = True
     return {"ok": True, **save_permissions(update)}
 
 
@@ -587,12 +634,49 @@ def clear_index():
     return {"ok": True, **stats}
 
 
+def _authorized_local_path(path: str) -> Path:
+    """Resolve a preview/reveal path; reject arbitrary filesystem access.
+
+    Allowed when the path is registered in the local index, or under a
+    non-empty crawl authorized_roots list. Empty authorized_roots must not
+    open the whole machine via the local API. Symlinks are resolved first.
+    """
+    from local_rag.crawl.config import load_crawl_config
+    from local_rag.crawl.discover import path_allowed
+
+    raw = Path(path).expanduser()
+    if not raw.is_absolute():
+        raise HTTPException(status_code=400, detail="Absolute path required")
+    try:
+        target = raw.resolve(strict=False)
+    except OSError as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid path: {exc}") from exc
+
+    # Only the resolved path may authorize access — prevents symlink escape
+    # from an indexed link to an unindexed target outside authorized roots.
+    indexed = False
+    with store.connect() as conn:
+        row = conn.execute(
+            "SELECT path FROM files WHERE path = ?",
+            (str(target),),
+        ).fetchone()
+        if row is not None:
+            indexed = True
+
+    cfg = load_crawl_config()
+    under_auth_root = bool(cfg.authorized_roots) and path_allowed(target, cfg)
+    if not indexed and not under_auth_root:
+        raise HTTPException(
+            status_code=403,
+            detail="File is not in Shelf’s index and is outside authorized folders.",
+        )
+    return target
+
+
 @app.get("/api/file")
 def open_file(path: str):
-    """Serve an original local file for preview / download (host user access)."""
-    target = Path(path).expanduser()
-    if not target.is_absolute():
-        raise HTTPException(status_code=400, detail="Absolute path required")
+    """Serve an indexed/authorized local file for preview (no arbitrary paths)."""
+    target = _authorized_local_path(path)
     if not target.exists() or not target.is_file():
         raise HTTPException(status_code=404, detail="File not found")
     return FileResponse(target, filename=target.name)
@@ -601,9 +685,7 @@ def open_file(path: str):
 @app.get("/api/reveal")
 def reveal_folder(path: str):
     """Return the containing folder so the UI can jump there."""
-    target = Path(path).expanduser()
-    if not target.is_absolute():
-        raise HTTPException(status_code=400, detail="Absolute path required")
+    target = _authorized_local_path(path)
     folder = target.parent if target.is_file() else target
     if not folder.exists():
         raise HTTPException(status_code=404, detail="Folder not found")
@@ -616,6 +698,24 @@ def rebuild_relations(max_files: int = 400):
 
     found = relations.discover_relations(max_files=max_files)
     return {"relations": len(found), "stored": store.relation_count()}
+
+
+@app.get("/api/trips")
+def list_trip_groups(chat_id: str | None = None):
+    """Virtual trip/event buckets (country+year) — does not move files."""
+    from local_rag import relations
+
+    files = store.list_files()
+    if chat_id:
+        allowed = set(store.list_chat_paths(chat_id))
+        files = [f for f in files if f.get("path") in allowed]
+    groups = relations.group_summary(files)
+    return {
+        "groups": [
+            {"label": label, "count": len(paths), "paths": paths[:50]}
+            for label, paths in sorted(groups.items(), key=lambda kv: (-len(kv[1]), kv[0]))
+        ]
+    }
 
 
 @app.get("/api/browse/roots")
@@ -732,38 +832,68 @@ def start_index(body: IndexRequest):
         _job["progress"] = _empty_progress()
 
     def run():
+        durable_id = {"id": None}
+        store_mod = store
         try:
-            from local_rag import store as store_mod
-
             chat_id = (body.chat_id or "").strip() or None
             if chat_id and not store_mod.get_chat(chat_id):
                 raise ValueError("Chat not found — open or create a chat first")
+
+            def persist_progress(counters: dict) -> None:
+                _set_progress(counters)
+                jid = durable_id["id"]
+                if jid is not None:
+                    try:
+                        with _job_lock:
+                            log_tail = list(_job.get("log") or [])[-40:]
+                        ck = {
+                            "phase": "processing",
+                            "updated_at": __import__("time").time(),
+                        }
+                        if counters.get("last_path"):
+                            ck["last_path"] = counters["last_path"]
+                        store_mod.update_job(
+                            jid,
+                            progress=dict(counters),
+                            checkpoint=ck,
+                            log_tail=log_tail,
+                        )
+                    except Exception:
+                        pass
 
             if paths:
                 job_id = store_mod.enqueue_job(
                     "index_paths",
                     {"paths": paths, "chat_id": chat_id},
                 )
+                durable_id["id"] = job_id
+                store_mod.update_job(job_id, state="running", bump_attempts=True)
                 _log("Starting to add your files…")
                 stats = index_paths(
                     paths,
                     on_event=_log,
                     should_cancel=_should_cancel_job,
-                    on_progress=_set_progress,
+                    on_progress=persist_progress,
                 )
                 if chat_id and not _should_cancel_job():
                     attached = store_mod.attach_paths(chat_id, [str(p) for p in paths])
                     _log(f"Attached {attached} file(s) to this chat")
                     stats = {**(stats or {}), "attached": attached, "chat_id": chat_id}
+                with _job_lock:
+                    log_tail = list(_job.get("log") or [])[-40:]
                 store_mod.update_job(
                     job_id,
                     state="cancelled" if _should_cancel_job() else "done",
+                    progress=dict((_job.get("progress") or {})),
+                    checkpoint={"phase": "finished", "stats": stats},
+                    log_tail=log_tail,
                 )
             else:
                 # None / 0 = unlimited discovery; process in pipeline batches.
                 limit = body.max_files
                 if limit is not None and int(limit) <= 0:
                     limit = None
+                resume_after = (body.resume_after or "").strip() or None
                 job_id = store_mod.enqueue_job(
                     "index_folder",
                     {
@@ -771,8 +901,11 @@ def start_index(body: IndexRequest):
                         "max_files": limit,
                         "purge_missing": body.purge_missing,
                         "chat_id": chat_id,
+                        "resume_after": resume_after,
                     },
                 )
+                durable_id["id"] = job_id
+                store_mod.update_job(job_id, state="running", bump_attempts=True)
                 _log("Starting to add your files…")
                 if body.purge_missing:
                     from local_rag.indexing import sync_roots
@@ -791,7 +924,8 @@ def start_index(body: IndexRequest):
                         on_event=_log,
                         purge_missing=False,
                         should_cancel=_should_cancel_job,
-                        on_progress=_set_progress,
+                        on_progress=persist_progress,
+                        resume_after=resume_after,
                     )
                 if chat_id and not _should_cancel_job():
                     # Attach every discovered path under this folder that exists in the index.
@@ -809,9 +943,23 @@ def start_index(body: IndexRequest):
 
                     watch_stats = start_watching([folder], on_event=_log)
                     stats = {**(stats or {}), "watch": watch_stats}
+                with _job_lock:
+                    log_tail = list(_job.get("log") or [])[-40:]
+                finish_ck = {
+                    "phase": "finished",
+                    "stats": stats,
+                }
+                if stats and stats.get("last_path"):
+                    finish_ck["last_path"] = stats["last_path"]
+                if stats and stats.get("truncated"):
+                    finish_ck["phase"] = "truncated"
+                    finish_ck["resume_after"] = stats.get("last_path")
                 store_mod.update_job(
                     job_id,
                     state="cancelled" if _should_cancel_job() else "done",
+                    progress=dict((_job.get("progress") or {})),
+                    checkpoint=finish_ck,
+                    log_tail=log_tail,
                 )
             from local_rag.vector_index import invalidate
 
@@ -831,6 +979,12 @@ def start_index(body: IndexRequest):
                 _job["error"] = str(exc)
                 _job["cancel"] = False
                 _job["pause"] = False
+            jid = durable_id.get("id")
+            if jid is not None:
+                try:
+                    store.update_job(jid, state="error", error=str(exc))
+                except Exception:
+                    pass
 
     threading.Thread(target=run, daemon=True).start()
     return {"started": True}
@@ -997,7 +1151,15 @@ def query(body: QueryRequest):
                         "full answers need Ollama ready — open Settings if this persists."
                     )
         elif mode in {"gemini", "ai"}:
-            if gemini_key:
+            perms = load_permissions()
+            if not perms.get("external_llm"):
+                payload["llm_error"] = (
+                    "Cloud AI is off until you allow sending selected file evidence "
+                    "outside this computer (Settings → external AI consent)."
+                )
+                payload["needs_access"] = True
+                payload["access_kind"] = "external_llm"
+            elif gemini_key:
                 try:
                     payload["answer"] = call_gemini(
                         question,

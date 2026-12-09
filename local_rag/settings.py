@@ -91,12 +91,20 @@ MODEL_ID = ACTIVE_MODEL_ID
 
 # Recommended baseline for Amharic/English once reindexed.
 MULTILINGUAL_BASELINE = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+QWEN3_EMBEDDING_ID = "Qwen/Qwen3-Embedding-0.6B"
+QWEN3_RERANKER_ID = "Qwen/Qwen3-Reranker-0.6B"
 
 # Candidate encoders to benchmark (download only when explicitly requested).
 EMBEDDING_CANDIDATES = {
+    "qwen3_0_6b": {
+        "id": QWEN3_EMBEDDING_ID,
+        "purpose": "Approved multilingual text retrieval (preferred)",
+        "dim": 1024,
+        "license": "Apache-2.0",
+    },
     "minilm_en": {
         "id": "sentence-transformers/all-MiniLM-L6-v2",
-        "purpose": "Current index / English baseline",
+        "purpose": "Current ONNX index / English baseline (offline fallback)",
         "dim": 384,
     },
     "minilm_multilingual": {
@@ -125,6 +133,7 @@ EMBEDDING_CANDIDATES = {
 }
 
 RERANKER_CANDIDATES = {
+    "qwen3_0_6b": QWEN3_RERANKER_ID,
     "bge_reranker_v2_m3": "BAAI/bge-reranker-v2-m3",
     "gte_multilingual": "Alibaba-NLP/gte-multilingual-reranker-base",
 }
@@ -136,8 +145,11 @@ MIN_CONFIDENCE = 0.42
 ENABLE_RERANKER = os.environ.get("LOCAL_RAG_ENABLE_RERANKER", "0") == "1"
 RERANKER_ID = os.environ.get(
     "LOCAL_RAG_RERANKER",
-    RERANKER_CANDIDATES["bge_reranker_v2_m3"],
+    RERANKER_CANDIDATES["qwen3_0_6b"],
 )
+# Prefer Qwen3 embeddings when SHELF_EMBED_BACKEND=qwen and model is cached;
+# otherwise ONNX MiniLM keeps offline search working.
+EMBED_BACKEND = os.environ.get("SHELF_EMBED_BACKEND", "auto").strip().lower()
 
 ACCEPTANCE_TARGETS = {
     "recall_at_5": 0.95,

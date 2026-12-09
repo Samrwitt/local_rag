@@ -765,6 +765,27 @@
     }
 
     .sources { margin-top: 4px; }
+    .suggestions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin: 10px 0 4px;
+      padding: 0 2px;
+    }
+    .suggestions[hidden] { display: none; }
+    .suggestions button {
+      border: 1px solid var(--line);
+      background: var(--surface);
+      color: var(--ink);
+      border-radius: 999px;
+      padding: 7px 12px;
+      font-size: 0.9rem;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    .suggestions button:hover {
+      background: var(--accent-soft);
+      border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
+    }
     .source {
       border: 1px solid var(--line);
       border-radius: 12px;
@@ -1241,6 +1262,7 @@
         <div class="meter"><b id="m-skipped">0</b><span>Skipped</span></div>
         <div class="meter"><b id="m-failed">0</b><span>Failed</span></div>
       </div>
+      <p id="progress-reasons" class="progress-reasons" hidden></p>
       <div class="row">
         <button class="btn" type="button" id="pause-btn">Pause</button>
         <button class="btn" type="button" id="resume-btn" hidden>Resume</button>
@@ -1260,6 +1282,7 @@
           </div>
           <div id="answer" class="answer muted" hidden></div>
           <div class="sources" id="sources"></div>
+          <div class="suggestions" id="suggestions" aria-label="Follow-up suggestions" hidden></div>
         </div>
         <div class="search-wrap">
           <form class="search-row" id="search-form">
@@ -1404,6 +1427,10 @@
         <label class="field">Gemini model
           <input id="settings-gemini-model" type="text" placeholder="gemini-3.8-flash" />
         </label>
+        <label class="check-row" style="display:flex;gap:8px;align-items:flex-start;margin-top:10px;">
+          <input id="settings-external-llm" type="checkbox" />
+          <span>Allow sending selected file evidence to cloud Gemini (off by default).</span>
+        </label>
       </details>
       <div class="actions">
         <button class="btn primary" type="button" id="settings-save">Save</button>
@@ -1523,6 +1550,7 @@
       question: document.querySelector("#question"),
       answer: document.querySelector("#answer"),
       sources: document.querySelector("#sources"),
+      suggestions: document.querySelector("#suggestions"),
       filters: document.querySelector("#filters"),
       filterToggle: document.querySelector("#filter-toggle"),
       libraryBody: document.querySelector("#library-body"),
@@ -1615,6 +1643,10 @@
     }
 
     function updateAccessStatus(permissions) {
+      const externalEl = document.querySelector("#settings-external-llm");
+      if (externalEl && permissions) {
+        externalEl.checked = !!permissions.external_llm;
+      }
       const on = !!(permissions && permissions.file_modify);
       const status = document.querySelector("#access-status");
       const enableBtn = document.querySelector("#enable-advanced-btn");
@@ -2137,6 +2169,13 @@
       };
       if (clearKey) body.clear_gemini_key = true;
       else if (keyInput && keyInput.value.trim()) body.gemini_api_key = keyInput.value.trim();
+      const externalEl = document.querySelector("#settings-external-llm");
+      const externalOn = !!(externalEl && externalEl.checked);
+      await fetch("/api/permissions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ external_llm: externalOn }),
+      }).catch(() => ({}));
       const res = await fetch("/api/settings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -2328,6 +2367,26 @@
       });
     }
 
+    function renderSuggestions(items) {
+      if (!els.suggestions) return;
+      const list = (items || []).filter(Boolean).slice(0, 4);
+      if (!list.length) {
+        els.suggestions.hidden = true;
+        els.suggestions.innerHTML = "";
+        return;
+      }
+      els.suggestions.hidden = false;
+      els.suggestions.innerHTML = list.map((text) =>
+        `<button type="button" data-suggest="${escapeHtml(text)}">${escapeHtml(text)}</button>`
+      ).join("");
+      els.suggestions.querySelectorAll("[data-suggest]").forEach((btn) => {
+        btn.onclick = () => {
+          els.question.value = btn.dataset.suggest || "";
+          els.question.focus();
+        };
+      });
+    }
+
     function mbToBytes(value) {
       if (value === "" || value == null) return null;
       const n = Number(value);
@@ -2445,6 +2504,7 @@
         bindSourceMoreButtons(els.messages);
         scrollChatToBottom();
         renderSources(hits);
+        renderSuggestions(data.suggestions || []);
         // Refresh titles / file counts after auto-title.
         const chats = await fetch("/api/chats").then(r => r.json()).catch(() => null);
         if (chats && chats.chats) {
@@ -2494,6 +2554,21 @@
       if (els.mUnchanged) els.mUnchanged.textContent = unchanged;
       if (els.mSkipped) els.mSkipped.textContent = skipped;
       els.mFailed.textContent = failed;
+      const reasonsEl = document.querySelector("#progress-reasons");
+      if (reasonsEl) {
+        const reasons = p.reasons || {};
+        const parts = Object.entries(reasons)
+          .sort((a, b) => Number(b[1]) - Number(a[1]))
+          .slice(0, 4)
+          .map(([k, v]) => `${k.replace(/_/g, " ")}: ${v}`);
+        if (parts.length) {
+          reasonsEl.hidden = false;
+          reasonsEl.textContent = "Details — " + parts.join(" · ");
+        } else {
+          reasonsEl.hidden = true;
+          reasonsEl.textContent = "";
+        }
+      }
       const done = processed + unchanged + skipped + failed;
       const pct = discovered ? Math.min(100, Math.round((done / discovered) * 100)) : 0;
       els.progressBar.style.width = `${pct}%`;

@@ -26,7 +26,7 @@ def complete(
         return call_gemini(prompt, hits)
     if mode in {"llm", "openai"}:
         url = base_url or os.environ.get("SHELF_LLM_BASE_URL", "http://127.0.0.1:11434/v1")
-        mdl = model or os.environ.get("SHELF_LLM_MODEL", "llama3.2")
+        mdl = model or os.environ.get("SHELF_LLM_MODEL", "qwen3:4b-instruct")
         key = api_key if api_key is not None else os.environ.get("SHELF_LLM_API_KEY", "")
         body = llm_request_body(prompt, hits, mdl)
         return call_llm(url, mdl, key or "", body)

@@ -84,9 +84,17 @@ def _enrichment_from_extracted(extracted) -> dict:
     for key, value in existing.items():
         if key not in packed:
             packed[key] = value
+        elif key == "raw" and isinstance(value, dict):
+            packed["raw"] = value
     packed["_category"] = _category_for(extracted.kind)
     packed["_extractor_rev"] = EXTRACTOR_REV
     packed["_model"] = MODEL_ID
+    packed["_provenance"] = {
+        "time_source": extracted.time_source,
+        "place_source": extracted.place_source,
+        "observed_gps": extracted.lat is not None and extracted.lon is not None,
+        "ocr_used": bool(extracted.ocr_used),
+    }
     return packed
 
 
@@ -110,6 +118,16 @@ def process(path: Path | str) -> FileRecord:
 
     extracted = extract(path)
     enrichment = _enrichment_from_extracted(extracted)
+    # Structured fields for documents / OCR text (money, dates, contacts).
+    if extracted.kind in {"pdf", "docx", "pptx", "xlsx", "text", "image"} and extracted.text:
+        try:
+            from local_rag.structured import structured_enrichment
+
+            structured = structured_enrichment(extracted.text)
+            for key, value in structured.items():
+                enrichment.setdefault(key, value)
+        except Exception:
+            pass
     return FileRecord(
         path=str(path),
         name=path.name,

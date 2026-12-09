@@ -81,13 +81,93 @@ def expand_synonyms(tokens: list[str]) -> list[str]:
     return out
 
 
+# Common informal / typo forms → canonical tokens. Original query is always kept.
+_SPELL_MAP = {
+    "dubi": "dubai",
+    "dubaii": "dubai",
+    "wer": "where",
+    "wher": "where",
+    "vedio": "video",
+    "vedios": "videos",
+    "pic": "photo",
+    "pics": "photos",
+    "foto": "photo",
+    "fotos": "photos",
+    "pdfs": "pdf",
+    "docuement": "document",
+    "reciept": "receipt",
+    "pasport": "passport",
+    "italiy": "italy",
+    "itali": "italy",
+    "roma": "rome",
+    "florance": "florence",
+    "florancee": "florence",
+    "flornce": "florence",
+}
+
+
+def _protect_span(token: str) -> bool:
+    """Do not rewrite emails, paths, extensions, or long identifiers."""
+    if "@" in token or "/" in token or "\\" in token or "." in token:
+        return True
+    if re.fullmatch(r"[a-f0-9]{8,}", token):
+        return True
+    if len(token) >= 24:
+        return True
+    return False
+
+
+def correct_spelling(tokens: list[str]) -> tuple[list[str], list[str]]:
+    """Return (corrected_tokens, corrections_applied). Keeps protected tokens."""
+    corrected: list[str] = []
+    notes: list[str] = []
+    lexicon = set(_SPELL_MAP.values()) | set(_SPELL_MAP.keys())
+    try:
+        from rapidfuzz import process as rf_process
+    except ImportError:
+        rf_process = None
+    for token in tokens:
+        if _protect_span(token):
+            corrected.append(token)
+            continue
+        if token in _SPELL_MAP:
+            canon = _SPELL_MAP[token]
+            corrected.append(canon)
+            if canon != token:
+                notes.append(f"{token}→{canon}")
+            continue
+        if rf_process and len(token) >= 4 and token not in lexicon:
+            match = rf_process.extractOne(
+                token,
+                list(lexicon),
+                score_cutoff=84,
+            )
+            if match:
+                canon = match[0]
+                # Prefer mapped canonical form.
+                canon = _SPELL_MAP.get(canon, canon)
+                corrected.append(canon)
+                if canon != token:
+                    notes.append(f"{token}→{canon}")
+                continue
+        corrected.append(token)
+    return corrected, notes
+
+
 def prepare_query(question: str, intent_hints: list[str] | None = None) -> PreparedQuery:
     raw = (question or "").strip()
     normalized = normalize_text(raw)
     language = detect_language(raw)
     tokens = tokenize(normalized)
+    tokens, spell_notes = correct_spelling(tokens)
+    if spell_notes:
+        # Rebuild normalized from corrected tokens while retaining raw separately.
+        normalized = " ".join(tokens)
     grams = char_ngrams(normalized, 3)
     expanded = expand_synonyms(tokens)
+    hints = list(intent_hints or [])
+    if spell_notes:
+        hints.append("spell_corrected:" + ",".join(spell_notes))
     return PreparedQuery(
         raw=raw,
         normalized=normalized,
@@ -95,5 +175,5 @@ def prepare_query(question: str, intent_hints: list[str] | None = None) -> Prepa
         tokens=tokens,
         char_ngrams=grams,
         expanded_terms=expanded,
-        intent_hints=list(intent_hints or []),
+        intent_hints=hints,
     )

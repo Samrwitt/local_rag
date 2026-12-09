@@ -14,7 +14,11 @@ from local_rag.crawl import discover as crawl_discover
 from local_rag.crawl import should_skip as should_skip_index
 from local_rag.crawl.discover import DiscoveredFile
 from local_rag.extract import kind_for
-from local_rag.hashing import full_content_hash, sample_content_hash
+from local_rag.hashing import (
+    full_content_hash,
+    perceptual_image_hash,
+    sample_content_hash,
+)
 from local_rag.ops.limits import (
     CHUNK_BATCH_SIZE,
     CONTENT_MAX_FILE_BYTES,
@@ -77,7 +81,15 @@ def _empty_counters() -> dict:
         "failed": 0,
         "unchanged": 0,
         "skipped": 0,
+        "incomplete": 0,
+        "coverage_gaps": 0,
+        "reasons": {},  # reason -> count for skipped/failed
     }
+
+
+def _bump_reason(counters: dict, reason: str) -> None:
+    reasons = counters.setdefault("reasons", {})
+    reasons[reason] = int(reasons.get(reason) or 0) + 1
 
 
 def _register_stub(item: DiscoveredFile | Path, *, error: str | None = None) -> None:
@@ -156,7 +168,22 @@ def _resolve_selection(paths: list[Path | str], emit) -> list[DiscoveredFile]:
             _register_stub(stub)
             continue
         if st.st_size == 0:
-            emit(f"Skipped empty: {path.name}")
+            # Register empty files by metadata; do not extract content.
+            stub = DiscoveredFile(
+                path=path,
+                kind=kind,
+                size=0,
+                mtime_ns=int(st.st_mtime_ns),
+                inode=int(getattr(st, "st_ino", 0) or 0) or None,
+            )
+            _register_stub(stub)
+            with store.connect() as conn:
+                conn.execute(
+                    "UPDATE files SET status = 'metadata_only', preview = ? WHERE path = ?",
+                    (f"{kind} · empty file", str(path)),
+                )
+                conn.commit()
+            emit(f"Registered empty (metadata only): {path.name}")
             continue
         resolved.append(
             DiscoveredFile(
@@ -218,10 +245,12 @@ def index_folder(
     purge_missing: bool = False,
     should_cancel=None,
     on_progress=None,
+    resume_after: str | Path | None = None,
 ) -> dict:
     """Discover all files under a folder, register stubs, then process in batches.
 
     Never hard-deletes index rows after an incomplete scan (permissions, cancel, caps).
+    Pass resume_after (from a prior job checkpoint last_path) to continue a truncated walk.
     """
     root = Path(root).expanduser().resolve()
     if not root.is_dir():
@@ -244,9 +273,12 @@ def index_folder(
         include_unsupported=True,
         on_event=on_event,
         should_cancel=should_cancel,
+        resume_after=resume_after,
     )
     items = list(result.files)
     emit(f"Discovered {len(items)} files under {root}")
+    if resume_after:
+        emit(f"Resumed after cursor {Path(str(resume_after)).name}")
     if result.truncated:
         emit("Discovery hit a soft batch limit — more files may remain; index rows were not purged.")
     if result.incomplete:
@@ -257,6 +289,8 @@ def index_folder(
     counters = _empty_counters()
     counters["discovered"] = len(items)
     counters["pending"] = len(items)
+    if result.last_path:
+        counters["last_path"] = result.last_path
     progress(counters)
 
     for item in items:
@@ -265,33 +299,50 @@ def index_folder(
             break
         _register_stub(item)
         counters["registered"] += 1
+        try:
+            counters["last_path"] = str(item.path.resolve(strict=False))
+        except OSError:
+            counters["last_path"] = str(item.path)
         if counters["registered"] % 50 == 0:
             progress(counters)
     progress(counters)
 
-    # Safe deletion: only soft-mark missing when scan completed cleanly and caller asked.
+    # Safe deletion: only soft-mark when scan completed cleanly AND path
+    # is confirmed absent (never purge on permission gaps).
     if purge_missing and not result.incomplete and not cancelled():
+        from local_rag.indexing.absence import confirm_path_absent
+
         kept = {str(item.path) for item in items}
         removed = 0
+        skipped_unverified = 0
         with store.connect() as conn:
             rows = conn.execute(
-                "SELECT path FROM files WHERE path LIKE ?",
+                "SELECT path FROM files WHERE path LIKE ? AND COALESCE(status, 'active') != 'missing'",
                 (str(root) + os.sep + "%",),
             ).fetchall()
-            for row in rows:
-                path = row["path"]
-                if path not in kept:
-                    conn.execute(
-                        "UPDATE files SET status = 'missing' WHERE path = ?",
-                        (path,),
-                    )
-                    removed += 1
-            if removed:
-                conn.commit()
+        for row in rows:
+            path = row["path"]
+            if path in kept:
+                continue
+            check = confirm_path_absent(path)
+            if check.absent:
+                store.soft_delete_file(path, reason=f"confirmed absent after folder scan")
+                removed += 1
+            else:
+                skipped_unverified += 1
+                emit(f"Kept index row (not confirmed absent): {Path(path).name} ({check.reason})")
         if removed:
             emit(f"Marked {removed} files missing under {root} (soft delete)")
+        if skipped_unverified:
+            emit(f"Left {skipped_unverified} row(s) active — absence not confirmed")
+
+    if result.incomplete:
+        counters["incomplete"] = 1
+        counters["coverage_gaps"] = len(result.errors) + len(result.skipped_dirs)
+        progress(counters)
 
     stats = _process_batches(items, counters, emit=emit, progress=progress, cancelled=cancelled)
+    last_path = counters.get("last_path") or result.last_path
     return {
         "mode": "folder",
         "found": counters["discovered"],
@@ -302,7 +353,11 @@ def index_folder(
         "registered": counters["registered"],
         "root": str(root),
         "incomplete": result.incomplete,
+        "truncated": result.truncated,
+        "last_path": last_path,
+        "coverage_gaps": counters.get("coverage_gaps", 0),
         "cancelled": cancelled(),
+        "resume_after": str(resume_after) if resume_after else None,
     }
 
 
@@ -356,6 +411,16 @@ def _process_batch(batch: list[DiscoveredFile], counters: dict, *, emit, progres
             return ("failed", str(exc))
         if store.indexed_fingerprint(str(path)) == fp:
             return ("unchanged", None)
+        # Empty files: registry only — no content extraction.
+        if item.size == 0:
+            store.mark_file_status(str(path), "metadata_only")
+            with store.connect() as conn:
+                conn.execute(
+                    "UPDATE files SET warning = ?, preview = ?, size = 0 WHERE path = ?",
+                    ("empty file — metadata only", f"{item.kind} · empty file", str(path)),
+                )
+                conn.commit()
+            return ("skipped", "empty_file")
         # Oversized for content: keep stub metadata only.
         if item.size > CONTENT_MAX_FILE_BYTES and item.kind not in {"video", "audio", "other"}:
             store.mark_file_status(str(path), "metadata_only")
@@ -369,7 +434,7 @@ def _process_batch(batch: list[DiscoveredFile], counters: dict, *, emit, progres
                     ),
                 )
                 conn.commit()
-            return ("skipped", None)
+            return ("skipped", "oversized_content")
         try:
             _index_one(path, fp)
             return ("indexed", None)
@@ -410,8 +475,10 @@ def _process_batch(batch: list[DiscoveredFile], counters: dict, *, emit, progres
             counters["unchanged"] += 1
         elif status == "skipped":
             counters["skipped"] += 1
+            _bump_reason(counters, err or "skipped")
         else:
             counters["failed"] += 1
+            _bump_reason(counters, err or "failed")
             if err:
                 emit(f"Failed {item.path.name}: {err}")
         done = counters["processed"] + counters["unchanged"] + counters["failed"] + counters["skipped"]
@@ -505,26 +572,42 @@ def _index_one(path: Path, fp: str) -> None:
         warnings.append(f"kept the first {MAX_CHUNKS} chunks (SHELF_MAX_CHUNKS)")
     if embed_failed:
         warnings.append("indexed without vectors — keyword/metadata search still works")
-    if ch:
-        dupes = [p for p in store.files_by_content_hash(ch) if p != str(path)]
-        if dupes:
-            # Verify with full hash when both sides have one.
-            confirmed = []
-            for other in dupes[:5]:
-                try:
-                    if full_ch and Path(other).exists():
-                        other_full = full_content_hash(Path(other))
-                        if other_full and other_full == full_ch:
-                            confirmed.append(other)
-                    else:
-                        confirmed.append(other)
-                except OSError:
+    if full_ch:
+        dupes = [p for p in store.files_by_content_hash(full_ch) if p != str(path)]
+        confirmed = []
+        for other in dupes[:5]:
+            try:
+                if Path(other).exists() and full_content_hash(Path(other)) == full_ch:
                     confirmed.append(other)
-            if confirmed:
-                warnings.append(f"duplicate content also at {Path(confirmed[0]).name}")
+            except OSError:
+                continue
+        if confirmed:
+            warnings.append(f"exact duplicate also at {Path(confirmed[0]).name}")
     preview_source = record.interpreted or body or card
     clip_blob = None
+    phash = None
+    try:
+        st = path.stat()
+        size = int(st.st_size)
+        mtime_ns = int(st.st_mtime_ns)
+        inode = int(getattr(st, "st_ino", 0) or 0) or None
+    except OSError:
+        size = getattr(record, "size", None)
+        mtime_ns = getattr(record, "mtime_ns", None)
+        inode = getattr(record, "inode", None)
     if record.kind == "image":
+        phash = perceptual_image_hash(path)
+        if phash:
+            similar = store.files_by_phash(phash, exclude_path=str(path))
+            if similar:
+                warnings.append(
+                    f"similar image also at {Path(similar[0]).name} (kept as separate file)"
+                )
+            enrichment = dict(record.enrichment or {})
+            enrichment.setdefault("hashes", {})
+            enrichment["hashes"]["phash"] = phash
+            enrichment["hashes"]["phash_algo"] = "ahash8"
+            record.enrichment = enrichment
         try:
             from local_rag.vision import clip_image_embedding
 
@@ -557,11 +640,12 @@ def _index_one(path: Path, fp: str) -> None:
             "device": record.device,
             "duration": record.duration,
             "clip_vector": clip_blob,
-            "size": record.size,
-            "mtime_ns": record.mtime_ns,
-            "inode": record.inode,
+            "size": size,
+            "mtime_ns": mtime_ns,
+            "inode": inode,
             "status": "active" if not embed_failed else "active_no_vectors",
-            "category": record.category,
+            "category": getattr(record, "category", None) or _category_for(record.kind),
+            "phash": phash,
         },
         chunk_rows,
     )

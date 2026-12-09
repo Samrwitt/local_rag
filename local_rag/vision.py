@@ -108,25 +108,45 @@ def preprocess_for_ocr(path: Path) -> Path:
     return Path(tmp.name)
 
 
+def _tessdata_dir() -> Path | None:
+    """Prefer project-bundled tessdata (amh/tir) over system-only eng."""
+    from local_rag.settings import MODELS_DIR
+
+    bundled = MODELS_DIR / "tessdata"
+    if (bundled / "eng.traineddata").is_file():
+        return bundled
+    env = (os.environ.get("TESSDATA_PREFIX") or "").strip()
+    if env:
+        p = Path(env)
+        if p.is_dir():
+            return p
+    return None
+
+
 def _ocr_languages(preferred: str | None = None) -> str:
-    """Prefer eng+am when Amharic tessdata is installed."""
+    """Prefer eng+amh (+tir) when Amharic tessdata is installed."""
     if preferred:
         return preferred
+    langs: set[str] = set()
+    tessdir = _tessdata_dir()
     try:
-        proc = subprocess.run(
-            ["tesseract", "--list-langs"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=False,
-        )
+        cmd = ["tesseract", "--list-langs"]
+        if tessdir is not None:
+            cmd = ["tesseract", "--tessdata-dir", str(tessdir), "--list-langs"]
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=5, check=False)
         langs = {line.strip() for line in (proc.stdout or "").splitlines() if line.strip()}
-        if "amh" in langs or "am" in langs:
-            am = "amh" if "amh" in langs else "am"
-            return f"eng+{am}"
     except Exception:
-        pass
-    return "eng"
+        langs = set()
+    if tessdir is not None:
+        for name in ("amh", "tir", "eng"):
+            if (tessdir / f"{name}.traineddata").is_file():
+                langs.add(name)
+    chosen = ["eng"]
+    if "amh" in langs or "am" in langs:
+        chosen.append("amh" if "amh" in langs else "am")
+    if "tir" in langs:
+        chosen.append("tir")
+    return "+".join(dict.fromkeys(chosen))
 
 
 def run_ocr(path: Path, *, languages: str | None = None) -> tuple[str, str | None]:
@@ -140,10 +160,14 @@ def run_ocr(path: Path, *, languages: str | None = None) -> tuple[str, str | Non
 
     candidates: list[str] = []
     last_err: str | None = None
+    tessdir = _tessdata_dir()
     for psm in ("6", "3", "4"):
         try:
+            cmd = ["tesseract", str(prepared), "stdout", "-l", languages, "--psm", psm]
+            if tessdir is not None:
+                cmd[1:1] = ["--tessdata-dir", str(tessdir)]
             proc = subprocess.run(
-                ["tesseract", str(prepared), "stdout", "-l", languages, "--psm", psm],
+                cmd,
                 capture_output=True,
                 text=True,
                 timeout=45,
@@ -168,7 +192,8 @@ def run_ocr(path: Path, *, languages: str | None = None) -> tuple[str, str | Non
         return "", last_err
     # Prefer the candidate with the most word-like tokens.
     def score(text: str) -> int:
-        return len(re.findall(r"[A-Za-z]{3,}", text))
+        # Count Latin and Ethiopic word-like tokens (Amharic OCR).
+        return len(re.findall(r"[A-Za-z\u1200-\u137F]{3,}", text))
 
     best = max(candidates, key=score)
     return best, None
@@ -217,7 +242,28 @@ def scene_text_block(tags: list[tuple[str, float]]) -> str:
     if not tags:
         return ""
     parts = [f"{name} ({prob:.0%})" for name, prob in tags]
-    return "Visual scene tags: " + ", ".join(parts)
+    return "Visual scene tags (inferred, not verified): " + ", ".join(parts)
+
+
+def heuristic_scene_tags(path: Path, ocr_text: str = "") -> list[tuple[str, float]]:
+    """Filename/OCR heuristics when CLIP is unavailable. Always inferred."""
+    blob = f"{path.name}\n{ocr_text}".lower()
+    rules = [
+        ("receipt", r"\b(receipt|invoice|vat|total due)\b", 0.55),
+        ("booking", r"\b(boarding|ticket|itinerary|reservation)\b", 0.55),
+        ("hotel", r"\b(hotel|hostel|check[- ]?in)\b", 0.5),
+        ("screenshot", r"\b(screenshot|screen shot)\b", 0.7),
+        ("document", r"\b(scan|passport|form|id card)\b", 0.55),
+        ("landmark", r"\b(museum|cathedral|tower|colosseum|eiffel)\b", 0.45),
+        ("beach", r"\b(beach|coast|seaside)\b", 0.45),
+        ("nature", r"\b(mountain|forest|park|hiking)\b", 0.4),
+        ("food", r"\b(pizza|pasta|restaurant|cafe|café)\b", 0.4),
+    ]
+    out = []
+    for label, pattern, conf in rules:
+        if re.search(pattern, blob, re.I):
+            out.append((label, conf))
+    return out[:4]
 
 
 def clip_image_embedding(path: Path):

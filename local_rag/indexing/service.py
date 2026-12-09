@@ -7,6 +7,7 @@ from pathlib import Path
 
 from local_rag.crawl import discover
 from local_rag.hashing import confirm_duplicate, sample_content_hash
+from local_rag.indexing.absence import confirm_path_absent
 from local_rag.ops.limits import DEFAULT_MAX_FILE_BYTES, DEFAULT_MAX_FILES, EXTRACTOR_REV
 from local_rag.pipeline import _index_one, content_hash, fingerprint
 from local_rag.settings import MODEL_ID
@@ -22,6 +23,8 @@ class SyncPlan:
     unchanged: int = 0
     incomplete: bool = False
     errors: list[str] = field(default_factory=list)
+    # Paths that looked missing but could not be confirmed (permissions, etc.).
+    unverified_absent: list[tuple[str, str]] = field(default_factory=list)
 
 
 def plan_sync(
@@ -157,15 +160,29 @@ def plan_sync(
                 continue
             if meta.get("status") == "missing":
                 continue
-            if any(path.startswith(prefix) for prefix in root_prefixes):
-                # Only mark deleted when the path is confirmed absent.
-                if not Path(path).exists():
-                    plan.deleted.append(path)
+            if not any(path.startswith(prefix) for prefix in root_prefixes):
+                continue
+            check = confirm_path_absent(path)
+            if check.absent:
+                plan.deleted.append(path)
+            elif check.reason != "exists":
+                # Permission / inaccessible — keep the row; mark coverage incomplete.
+                plan.unverified_absent.append((path, check.reason))
+                plan.incomplete = True
+                plan.errors.append(f"Cannot confirm absence of {path}: {check.reason}")
+    else:
+        emit("Discovery incomplete — deletion candidates skipped")
+
+    if plan.unverified_absent:
+        emit(
+            f"Kept {len(plan.unverified_absent)} index row(s) — path not confirmed absent "
+            f"(permissions or inaccessible volume)"
+        )
 
     emit(
         f"Sync plan: new={len(plan.new)} modified={len(plan.modified)} "
         f"moved={len(plan.moved)} deleted={len(plan.deleted)} unchanged={plan.unchanged}"
-        + (" (incomplete — deletions skipped)" if incomplete else "")
+        + (" (incomplete — deletions skipped or unverified)" if plan.incomplete else "")
     )
     return plan
 
@@ -224,12 +241,19 @@ def apply_plan(plan: SyncPlan, *, on_event=None, should_cancel=None, hard_delete
             store.record_file_error(str(path), str(exc))
             emit(f"Failed {path.name}: {exc}")
 
-    if plan.incomplete:
+    if plan.incomplete and not plan.deleted:
         emit("Skipping deletions — discovery was incomplete")
     else:
         for path in plan.deleted:
             if cancelled():
                 break
+            # Re-confirm immediately before mutating the index.
+            check = confirm_path_absent(path)
+            if not check.absent:
+                emit(f"Skip delete {Path(path).name}: {check.reason}")
+                if check.reason != "exists":
+                    plan.incomplete = True
+                continue
             if hard_delete:
                 with store.connect() as conn:
                     conn.execute("DELETE FROM chunks WHERE path = ?", (path,))
@@ -237,8 +261,12 @@ def apply_plan(plan: SyncPlan, *, on_event=None, should_cancel=None, hard_delete
                     conn.execute("DELETE FROM chunks_fts WHERE path = ?", (path,))
                     conn.commit()
             else:
-                store.mark_file_status(path, "missing")
+                store.soft_delete_file(
+                    path,
+                    reason=f"confirmed absent ({check.reason})",
+                )
             deleted_n += 1
+            emit(f"Soft-marked missing: {Path(path).name}")
 
     if indexed or failed or moved_n or (hard_delete and deleted_n):
         try:
@@ -295,7 +323,8 @@ def run_job(job_id: int | None = None, *, on_event=None, should_cancel=None) -> 
     store.update_job(job["id"], state="running", bump_attempts=True)
     try:
         payload = job.get("payload") or {}
-        if job["type"] in {"sync_roots", "index_folder"}:
+        checkpoint = job.get("checkpoint") or {}
+        if job["type"] == "sync_roots":
             roots = payload.get("roots") or ([payload["root"]] if payload.get("root") else [])
             max_files = payload.get("max_files")
             if max_files is not None:
@@ -307,6 +336,31 @@ def run_job(job_id: int | None = None, *, on_event=None, should_cancel=None) -> 
                 should_cancel=should_cancel,
                 hard_delete=bool(payload.get("purge_missing", False)),
             )
+        elif job["type"] == "index_folder":
+            from local_rag.pipeline import index_folder
+
+            root = payload.get("root")
+            if not root:
+                roots = payload.get("roots") or []
+                root = roots[0] if roots else None
+            if not root:
+                raise ValueError("index_folder job missing root")
+            max_files = payload.get("max_files")
+            if max_files is not None:
+                max_files = int(max_files) if int(max_files) > 0 else None
+            resume_after = (
+                payload.get("resume_after")
+                or checkpoint.get("resume_after")
+                or checkpoint.get("last_path")
+            )
+            stats = index_folder(
+                root,
+                max_files=max_files,
+                on_event=on_event,
+                purge_missing=bool(payload.get("purge_missing", False)),
+                should_cancel=should_cancel,
+                resume_after=resume_after,
+            )
         elif job["type"] == "index_paths":
             from local_rag.pipeline import index_paths
 
@@ -314,7 +368,13 @@ def run_job(job_id: int | None = None, *, on_event=None, should_cancel=None) -> 
         else:
             raise ValueError(f"Unknown job type: {job['type']}")
         state = "cancelled" if stats.get("cancelled") else "done"
-        store.update_job(job["id"], state=state, error="")
+        finish_ck = {"phase": "finished", "stats": stats}
+        if stats.get("last_path"):
+            finish_ck["last_path"] = stats["last_path"]
+        if stats.get("truncated"):
+            finish_ck["phase"] = "truncated"
+            finish_ck["resume_after"] = stats.get("last_path")
+        store.update_job(job["id"], state=state, error="", checkpoint=finish_ck, progress=stats if isinstance(stats, dict) else None)
         return {"ok": True, "job_id": job["id"], "stats": stats}
     except Exception as exc:
         store.update_job(job["id"], state="error", error=str(exc))

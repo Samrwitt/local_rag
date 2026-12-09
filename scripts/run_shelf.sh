@@ -10,7 +10,9 @@ LOG="$ROOT/data/shelf-launch.log"
 mkdir -p "$ROOT/data"
 chmod +x "$ROOT/Run-Shelf.sh" "$ROOT/scripts/run_shelf.sh" 2>/dev/null || true
 
-log() { echo "[$(date '+%H:%M:%S')] $*" | tee -a "$LOG"; }
+# Logs go to stderr (+ file) so command substitutions like PY="$(bootstrap)"
+# only capture the interpreter path on stdout.
+log() { echo "[$(date '+%H:%M:%S')] $*" | tee -a "$LOG" >&2; }
 
 pause_if_needed() {
   # When launched by double-click, the window often closes before they can read errors.
