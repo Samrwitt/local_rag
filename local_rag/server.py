@@ -668,6 +668,11 @@ def rename_files(body: RenameRequest):
     if not ops:
         raise HTTPException(status_code=400, detail="No rename plan to apply")
     if not body.confirm:
+        from local_rag.operation_history import preview_conflicts
+        conflicts = preview_conflicts(ops)
+        if conflicts:
+            clear_pending(body.session_id)
+            return {'ok': False, 'needs_confirm': False, 'rename_plan': [op.to_dict() for op in ops], 'conflicts': conflicts}
         set_pending(body.session_id, ops)
         return {"ok": True, "needs_confirm": True, "rename_plan": [op.to_dict() for op in ops]}
     pending = get_pending(body.session_id)
@@ -1273,17 +1278,31 @@ def query(body: QueryRequest):
     if chat_id:
         store.append_chat_message(chat_id, "user", question)
     from local_rag.collection_analysis import try_question
+    previous_plan = None
+    if chat_id:
+        with store.connect() as conn:
+            previous = conn.execute("SELECT meta_json FROM chat_messages WHERE chat_id=? AND role='assistant' ORDER BY id DESC LIMIT 1", (chat_id,)).fetchone()
+            if previous:
+                try:
+                    previous_plan = json.loads(previous['meta_json'] or '{}').get('analysis_plan')
+                except (ValueError, TypeError):
+                    pass
 
     with interactive_session():
         analysis = try_question(question, allowed_paths=set(store.list_chat_paths(chat_id)) if chat_id else None,
-                                folder=body.folder)
+                                folder=body.folder, previous_plan=previous_plan)
     if analysis is not None:
+        if not analysis.get('calculated') and analysis.get('results') and resolved_answer_mode(body.mode) not in {'local', 'verified', 'gemini', 'ai'}:
+            from local_rag.collection_analysis import synthesize_evidence
+            url, model = resolved_ollama(body.llm_base_url, body.llm_model)
+            with interactive_session():
+                analysis = synthesize_evidence(analysis, question, base_url=url, model=model)
         payload = {**analysis, "question": question, "intent": "collection_analysis", "mode": "local",
-                   "llm_used": False, "chat_id": chat_id, "session_id": chat_id,
+                   "llm_used": bool(analysis.get('llm_used')), "chat_id": chat_id, "session_id": chat_id,
                    "abstained": not bool(analysis.get("results")), "needs_confirm": False}
         if chat_id:
             store.append_chat_message(chat_id, "assistant", analysis["answer"],
-                                      meta={"sources": analysis.get("sources", []), "coverage": analysis.get("coverage", {})})
+                                      meta={"sources": analysis.get("sources", []), "coverage": analysis.get("coverage", {}), 'analysis_plan': analysis.get('plan')})
         return payload
     # Yield CPU/RAM from indexing workers; unload exclusive vision/OCR models.
     with interactive_session(hold_s=3.0):

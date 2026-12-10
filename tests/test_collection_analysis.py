@@ -112,3 +112,69 @@ class CollectionAnalysisTests(unittest.TestCase):
         self.assertEqual(response.json()['intent'], 'collection_analysis')
         self.assertEqual(response.json()['sources'][0]['path'], path)
         retrieval.assert_not_called()
+
+    def test_misspelled_metric_and_followup_keep_schema_context(self):
+        path=self.table('values.csv',[['Department','Score'],['Research','80'],['Research','100']])
+        result=try_question('avrage scroes across all spreadsheets',allowed_paths={path})
+        self.assertEqual(result['results'][0]['mean'],'90')
+        followup=try_question('what about median?',allowed_paths={path},previous_plan=result['plan'])
+        self.assertEqual(followup['results'][0]['median'],'90')
+
+    def test_statistics_and_scientific_notation(self):
+        path=self.table('measurements.csv',[['Measure'],['.5'],['1.5'],['2.5']])
+        result=analyze(AnalysisPlan(operation='statistics',field='Measure'),allowed_paths={path})
+        self.assertEqual(result['results'][0]['mean'],'1.5')
+        self.assertEqual(result['results'][0]['sample_variance'],'1.00')
+        from local_rag.collection_analysis import number
+        self.assertEqual(str(number('1e-9')[0]),'1E-9')
+
+    def test_synthesis_never_silently_drops_collection_members(self):
+        from local_rag.collection_analysis import synthesize_evidence
+        report={'calculated':False,'results':[{'name':f'{i}.txt','excerpts':[{'text':'large evidence '*200}]} for i in range(35)],
+                'answer':'Evidence overview','coverage':{'processed_files':35,'selected_files':35}}
+        with patch('local_rag.local_ai.call_local_ai') as model:
+            result=synthesize_evidence(report,'summarize all files',base_url='http://127.0.0.1:11435',model='qwen3.5:0.8b')
+        model.assert_not_called()
+        self.assertEqual(result['coverage']['processed_files'],35)
+        self.assertEqual(result['synthesis_status'],'evidence_exceeds_verified_context')
+
+    def test_numeric_labels_in_written_documents_are_domain_independent(self):
+        paths=set()
+        for i in range(3):
+            path=self.root/f'lab-{i}.txt'
+            path.write_text(f'Sample identifier: S{i}\nObserved mass: {i+1}.25 g\n')
+            store.register_stub({'path':str(path),'name':path.name,'kind':'text','status':'active'})
+            paths.add(str(path))
+        result=analyze(AnalysisPlan(operation='sum',field='Observed mass',record_keys=['Sample identifier']),allowed_paths=paths)
+        self.assertEqual(result['results'][0]['sum'],'6.75')
+        self.assertEqual(result['results'][0]['unit'],'g')
+        self.assertTrue(result['complete'])
+
+    def test_ambiguous_prose_totals_do_not_silently_double_count(self):
+        path=self.root/'ambiguous.txt';path.write_text('Total: 20 USD\nTotal: 20 USD\n')
+        store.register_stub({'path':str(path),'name':path.name,'kind':'text','status':'active'})
+        result=analyze(AnalysisPlan(operation='sum',field='Total'),allowed_paths={str(path)})
+        self.assertFalse(result['complete'])
+        self.assertFalse(result['results'])
+        self.assertIn('record key',result['coverage']['excluded_files'][0]['reason'])
+
+    def test_best_entities_use_exact_numeric_metric_and_show_source_once(self):
+        path=self.table('marks.csv',[['Student','Score'],['Alice','72'],['Bob','94']])
+        result=try_question('Which students performed best?',allowed_paths={path})
+        self.assertEqual(result['results'][0]['group'],['Bob'])
+        self.assertEqual(result['results'][0]['max'],'94')
+        self.assertEqual(len(result['sources']),1)
+        self.assertEqual(len(result['evidence']),2)
+        self.assertEqual(len(result['sources'][0]['anchors']),2)
+
+    def test_explicit_sheet_and_header_selection_with_missing_formula_cache(self):
+        from openpyxl import Workbook
+        path=self.root/'measurements.xlsx';book=Workbook();sheet=book.active;sheet.title='Measurements'
+        sheet.append(['Project title']);sheet.append(['Sensor','Value']);sheet.append(['A',10]);sheet.append(['B',20]);sheet.append(['C','=SUM(B3:B4)'])
+        book.save(path);book.close()
+        store.register_stub({'path':str(path),'name':path.name,'kind':'xlsx','status':'active'})
+        result=analyze(AnalysisPlan(operation='sum',field='Value',header_row=2,sheet='measurements'),allowed_paths={str(path)})
+        self.assertEqual(result['results'][0]['sum'],'30')
+        self.assertEqual(result['coverage']['missing_values'],1)
+        self.assertFalse(result['complete'])
+        self.assertEqual(result['sources'][0]['anchors'],['Measurements!B3','Measurements!B4'])

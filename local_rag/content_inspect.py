@@ -358,6 +358,10 @@ def _normalize_field(field: str) -> str:
 
 def _question_field(question: str) -> str | None:
     q = (question or "").strip()
+    from local_rag.preprocess import prepare_query
+    prepared = prepare_query(q)
+    if any(hint.startswith('spell_corrected:') for hint in prepared.intent_hints):
+        q = prepared.normalized
     if _WHEN_DATE.search(q):
         if re.search(r"expir|valid\s+until|run\s+out", q, re.I):
             return "date of expiry"

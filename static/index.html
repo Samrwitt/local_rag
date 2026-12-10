@@ -2368,7 +2368,8 @@
         const when = (hit.captured_at || "").slice(0, 10);
         const kind = niceKind(hit.kind || "");
         const folder = folderLabel(path);
-        const pageish = hit.ordinal != null ? `Part ${Number(hit.ordinal) + 1}` : "";
+        const pageish = hit.anchors?.length ? hit.anchors.slice(0, 3).join(", ") + (hit.anchors.length > 3 ? ` (+${hit.anchors.length - 3} more)` : "")
+          : (hit.anchor || (hit.ordinal != null ? `Part ${Number(hit.ordinal) + 1}` : ""));
         const citeBits = [kind, pageish, place, when, folder ? `in ${folder}` : ""].filter(Boolean);
         const snippet = (hit.text || hit.preview || hit.question || "").toString().slice(0, 220);
         const preview = (hit.kind === "image" && path)

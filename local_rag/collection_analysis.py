@@ -12,6 +12,8 @@ import io
 import json
 import re
 import statistics
+import time
+import os
 from collections import Counter, defaultdict
 from decimal import Decimal, InvalidOperation, localcontext
 from pathlib import Path
@@ -31,6 +33,8 @@ class AnalysisPlan(BaseModel):
     record_keys: list[str] = Field(default_factory=list, max_length=6)
     folder: str | None = None
     query: str = ''
+    header_row: int = Field(default=1, ge=1, le=1048576)
+    sheet: str | None = None
 
 
 def normalized(value):
@@ -57,10 +61,46 @@ def _cache(conn):
     conn.execute('CREATE TABLE IF NOT EXISTS analysis_cache (path TEXT PRIMARY KEY, signature TEXT, digest TEXT, payload TEXT)')
 
 
-def _table(path):
+def _signature(target, before=None, header_row=1, sheet=None):
+    before = before or target.stat()
+    version = 'xlsx-v3' if target.suffix.lower() in {'.xlsx','.xlsm'} else (VERSION if target.suffix.lower() in {'.csv','.tsv'} else 'labeled-v2')
+    return f'{version}:{before.st_dev}:{before.st_ino}:{before.st_size}:{before.st_mtime_ns}:{before.st_ctime_ns}:{header_row}:{sheet}'
+
+
+def _table(path, header_row=1, sheet=None):
+    target = authorized_local_path(path)
+    signature = _signature(target, header_row=header_row, sheet=sheet)
+    with store.connect() as conn:
+        _cache(conn)
+        cached = conn.execute('SELECT digest,payload FROM analysis_cache WHERE path=? AND signature=?',(path,signature)).fetchone()
+        if cached:
+            payload = json.loads(cached['payload'])
+            if isinstance(payload,list):
+                return cached['digest'],payload,True
+            if payload.get('retry_after',0)>time.time():
+                raise ValueError(payload['error'])
+            conn.execute('DELETE FROM analysis_cache WHERE path=?',(path,));conn.commit()
+    try:
+        return _load_table(path, header_row, sheet)
+    except Exception as exc:
+        # Brief negative caching avoids repeating OCR during schema discovery and
+        # aggregation, but retries after backend availability may have changed.
+        try:
+            if _signature(target, header_row=header_row, sheet=sheet)==signature:
+                with store.connect() as conn:
+                    _cache(conn)
+                    conn.execute('INSERT OR REPLACE INTO analysis_cache VALUES (?,?,?,?)',
+                                 (path,signature,'',json.dumps({'error':str(exc),'retry_after':time.time()+60})))
+                    conn.commit()
+        except Exception:
+            pass
+        raise
+
+
+def _load_table(path, header_row=1, sheet=None):
     target = authorized_local_path(path)
     before = target.stat()
-    signature = f'{VERSION}:{before.st_dev}:{before.st_ino}:{before.st_size}:{before.st_mtime_ns}:{before.st_ctime_ns}'
+    signature = _signature(target,before,header_row,sheet)
     with store.connect() as conn:
         _cache(conn)
         cached = conn.execute('SELECT digest,payload FROM analysis_cache WHERE path=? AND signature=?', (path, signature)).fetchone()
@@ -80,6 +120,8 @@ def _table(path):
             except csv.Error:
                 dialect = csv.excel_tab if target.suffix.lower() == '.tsv' else csv.excel
             reader = csv.reader(source, dialect)
+            for _ in range(header_row - 1):
+                next(reader, None)
             headers = next(reader, [])
             if len({normalized(h) for h in headers}) != len(headers) or any(not normalized(h) for h in headers):
                 raise ValueError('Missing or duplicate column headings; select a clean header row first')
@@ -90,30 +132,76 @@ def _table(path):
                     raise ValueError(f'Row ending at line {reader.line_num} has a different column count')
                 records.append({'values': dict(zip(headers, row)), 'anchor': f'line {reader.line_num}'})
     elif target.suffix.lower() in {'.xlsx', '.xlsm'}:
-        from openpyxl import load_workbook
-        workbook = load_workbook(target, read_only=True, data_only=True)
-        formulas = load_workbook(target, read_only=True, data_only=False)
-        try:
-            for sheet in workbook:
-                iterator = sheet.iter_rows()
-                formula_iterator = formulas[sheet.title].iter_rows()
-                first = next(iterator, ())
-                next(formula_iterator, ())
-                headers = [str(c.value).strip() if c.value is not None else '' for c in first]
-                if not headers or not any(headers):
-                    continue
-                if len({normalized(h) for h in headers}) != len(headers) or any(not normalized(h) for h in headers):
-                    raise ValueError(f'{sheet.title}: missing or duplicate headings')
-                for row, formula_row in zip(iterator, formula_iterator):
-                    if all(c.value is None for c in row) and not any(c.data_type == 'f' for c in formula_row):
-                        continue
-                    values = {h: (str(c.value) if c.value is not None else '') for h, c in zip(headers, row)}
-                    records.append({'values': values, 'anchor': f'{sheet.title}!{row[0].coordinate}:{row[-1].coordinate}'})
-        finally:
-            workbook.close()
-            formulas.close()
+        from local_rag.extract import _extract_xlsx
+        headings, available = {}, set()
+        def row_cells(sheet_name, row_number, cells):
+            available.add(sheet_name)
+            if sheet is not None and sheet_name.casefold() != sheet.casefold():
+                return
+            if row_number == 0 or row_number < header_row:
+                return
+            values = {re.sub(r'\d+$','',ref): value for ref,value in cells}
+            if row_number == header_row:
+                header = {col:str(value).strip() for col,value in values.items() if value is not None and str(value).strip()}
+                labels = [normalized(value) for value in header.values()]
+                if not labels or len(set(labels)) != len(labels):
+                    raise ValueError(f'{sheet_name}: missing or duplicate headings in row {header_row}')
+                headings[sheet_name] = header
+                return
+            if not values:
+                return
+            if sheet_name not in headings:
+                raise ValueError(f'{sheet_name}: choose the actual header_row first')
+            header = headings[sheet_name]
+            if any(col not in header for col in values):
+                raise ValueError(f'{sheet_name}: cells have no matching column heading')
+            record = {label: (str(values[col]) if values.get(col) is not None else '') for col,label in header.items()}
+            records.append({'values': record, 'anchor': f'{sheet_name}!row {row_number}',
+                            'field_anchors': {label:f'{sheet_name}!{col}{row_number}' for col,label in header.items()}})
+        extracted = _extract_xlsx(target, on_row=row_cells)
+        if any('could not read' in warning for warning in extracted.warnings):
+            raise ValueError('; '.join(extracted.warnings))
+        if sheet is not None and sheet.casefold() not in {name.casefold() for name in available}:
+            raise ValueError(f'No sheet named {sheet!r}')
+        if not headings:
+            raise ValueError(f'No usable header row {header_row} in the selected sheets')
+
     else:
-        raise ValueError('Numerical analysis requires CSV, TSV, XLSX or XLSM cells')
+        from local_rag import extract as extraction
+        kind = extraction.kind_for(target)
+        native = {'pdf': extraction._extract_pdf, 'docx': extraction._extract_docx,
+                  'pptx': extraction._extract_pptx, 'text': extraction._extract_text,
+                  'image': extraction._extract_image}.get(kind)
+        if native is None:
+            raise ValueError('No supported written records; audio/video remain metadata-only')
+        document = native(target)
+        if not document.text.strip() or any(re.search(r'truncat|partial|first \d+ pages', warning, re.I) for warning in document.warnings):
+            raise ValueError('Written content is empty or partially extracted; complete analysis is unavailable')
+        values, first_line, repeated_labels = {}, 1, False
+        lines = document.text.splitlines()
+        for line_number, line in enumerate(lines, 1):
+            pair = re.match(r'^\s*([^:\n]{2,80}):\s*(.*?)\s*$', line)
+            if not pair:
+                pair = re.match(r'^\s*([\w /\-]{2,80}?)\s+((?:[$€£]|[A-Z]{3})?\s*[+\-]?[\d.,]+(?:\s+[^\d\n]+)?)\s*$', line)
+            if not pair or not any(char.isalpha() for char in pair[1]):
+                continue
+            label, value = pair[1].strip(), pair[2].strip()
+            if not value:
+                following = next((item.strip() for item in lines[line_number:] if item.strip()), '')
+                if following and ':' not in following:
+                    value = following
+            if any(normalized(key) == normalized(label) for key in values):
+                repeated_labels = True
+                records.append({'values': values, 'anchor': f'lines {first_line}-{line_number-1}'})
+                values, first_line = {}, line_number
+            values[label] = value
+        if values:
+            records.append({'values': values, 'anchor': f'lines {first_line}-{len(lines)}'})
+        if not records:
+            raise ValueError('No unambiguous labeled records found; arbitrary prose numbers are not added together')
+        if repeated_labels:
+            for record in records:
+                record['ambiguous_repeated_labels'] = True
     after = target.stat()
     if (before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (after.st_size, after.st_mtime_ns, after.st_ctime_ns):
         raise ValueError('File changed while reading; retry after it is saved')
@@ -130,14 +218,14 @@ def number(value):
     text = str(value).strip()
     if not text:
         return None, '', 'missing'
-    match = re.fullmatch(r'(?P<prefix>[$€£]|[A-Z]{3})?\s*(?P<value>[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*(?P<unit>[^\d\s]+)?', text)
+    match = re.fullmatch(r'(?P<prefix>[$€£]|[A-Z]{3})?\s*(?P<value>[+-]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d*)?|\.\d+)(?:[Ee][+-]?\d{1,3})?)\s*(?P<unit>[^\d\s]+)?', text)
     if not match:
         return None, '', 'invalid'
     try:
         value = Decimal(match['value'].replace(',', ''))
     except InvalidOperation:
         return None, '', 'invalid'
-    if not value.is_finite() or len(value.as_tuple().digits) > 100:
+    if not value.is_finite() or len(value.as_tuple().digits) > 100 or abs(value.adjusted()) > 1000:
         return None, '', 'invalid'
     return value, ' '.join(x for x in [match['prefix'], match['unit']] if x), None
 
@@ -148,6 +236,23 @@ def _column(values, name):
 
 
 def analyze(plan: AnalysisPlan, *, allowed_paths=None, cancelled=None):
+    report = _analyze(plan, allowed_paths=allowed_paths, cancelled=cancelled)
+    evidence = report.get('sources', [])
+    by_path = {}
+    for item in evidence:
+        if item['path'] not in by_path:
+            by_path[item['path']] = {**item, 'anchors': [], 'evidence_count': 0}
+        source = by_path[item['path']]
+        source['evidence_count'] += 1
+        anchor = item.get('anchor') or (f"Part {item['ordinal'] + 1}" if item.get('ordinal') is not None else None)
+        if anchor and anchor not in source['anchors']:
+            source['anchors'].append(anchor)
+    report['evidence'] = evidence
+    report['sources'] = list(by_path.values())
+    return report
+
+
+def _analyze(plan: AnalysisPlan, *, allowed_paths=None, cancelled=None):
     files = select_files(allowed_paths=allowed_paths, folder=plan.folder)
     coverage = {'selected_files': len(files), 'processed_files': 0, 'duplicate_files': [], 'excluded_files': [],
                 'rows_seen': 0, 'valid_values': 0, 'missing_values': 0, 'invalid_values': 0,
@@ -165,12 +270,14 @@ def analyze(plan: AnalysisPlan, *, allowed_paths=None, cancelled=None):
         try:
             if file.get('status') in {'missing', 'error', 'discovered'}:
                 raise ValueError(f"File status is {file['status']}")
-            digest, records, cached = _table(path)
+            digest, records, cached = _table(path, plan.header_row, plan.sheet)
             coverage['cache_hits'] += int(cached)
             if digest in seen_files:
                 coverage['duplicate_files'].append({'path': path, 'duplicate_of': seen_files[digest]})
                 continue
             seen_files[digest] = path
+            if any(record.get('ambiguous_repeated_labels') for record in records) and not plan.record_keys:
+                raise ValueError('Repeated prose labels require an explicit record key; totals would otherwise be ambiguous')
             # Validate the whole schema before including any rows from this file.
             required = [x for x in [plan.field, *plan.group_by, *plan.record_keys] if x]
             if records and any(_column(records[0]['values'], name) is None for name in required):
@@ -212,7 +319,8 @@ def analyze(plan: AnalysisPlan, *, allowed_paths=None, cancelled=None):
                 units = tuple((normalized(k), str(v)) for k, v in cells.items() if normalized(k) in {'currency', 'unit', 'units'} and str(v).strip())
                 groups[(group, unit, units)].append(value)
                 coverage['valid_values'] += 1
-                sources.append({'path': path, 'name': file['name'], 'anchor': record['anchor'], 'field': plan.field,
+                anchor = next((anchor for label,anchor in record.get('field_anchors',{}).items() if normalized(label)==normalized(plan.field)),record['anchor'])
+                sources.append({'path': path, 'name': file['name'], 'anchor': anchor, 'field': plan.field,
                                 'value': str(raw), 'kind': file['kind'], 'source_type': 'document'})
             coverage['processed_files'] += 1
         except (OSError, ValueError, csv.Error, UnicodeError) as exc:
@@ -236,6 +344,8 @@ def analyze(plan: AnalysisPlan, *, allowed_paths=None, cancelled=None):
                 stats['sample_stddev'] = str((squared / (n - 1)).sqrt()) if n > 1 else None
             result = stats if plan.operation == 'statistics' else {plan.operation: stats.get(plan.operation, n)}
             results.append({'group': list(group), 'unit': unit, 'unit_columns': dict(units), **result})
+    if plan.operation in {'min', 'max'}:
+        results.sort(key=lambda result: (result['unit'], str(result['unit_columns']), Decimal(result[plan.operation]) * (-1 if plan.operation == 'max' else 1)))
     complete = not (coverage['excluded_files'] or coverage['missing_values'] or coverage['invalid_values'] or coverage['cancelled'] or coverage['conflicting_records'])
     answer = f"{plan.operation.capitalize()} of {plan.field or 'records'} across {coverage['processed_files']} files:"
     if not results:
@@ -246,10 +356,12 @@ def analyze(plan: AnalysisPlan, *, allowed_paths=None, cancelled=None):
         metrics = ', '.join(f'{k}: {v}' for k, v in result.items() if k not in {'group', 'unit', 'unit_columns'})
         answer += f'\n• {label}: {metrics}' + (f' [{units}]' if units else '')
     answer += f"\nCoverage: {coverage['processed_files']}/{coverage['selected_files']} selected files; {coverage['rows_seen']} rows; {len(coverage['duplicate_files'])} exact file copies excluded."
+    if not plan.record_keys and coverage['rows_seen'] > 1:
+        answer += ' Only exact file copies were deduplicated; records without a chosen ID may still repeat.'
     if not complete:
         answer += f" Incomplete: {len(coverage['excluded_files'])} files excluded, {coverage['missing_values']} missing and {coverage['invalid_values']} invalid values; {coverage['conflicting_records']} conflicting record keys."
     return {'answer': answer, 'results': results, 'sources': sources, 'coverage': coverage, 'complete': complete,
-            'calculated': True, 'rounding': 'Decimal, 256 significant digits; repeating divisions may be rounded'}
+            'calculated': True, 'plan': plan.model_dump(), 'rounding': 'Decimal, 256 significant digits; repeating divisions may be rounded'}
 
 
 def _qualitative(plan, files, coverage, cancelled):
@@ -306,10 +418,10 @@ def _qualitative(plan, files, coverage, cancelled):
     if not complete:
         answer += f" Incomplete: {len(coverage['excluded_files'])} files have no usable indexed text, or processing was cancelled."
     return {'answer': answer, 'results': findings, 'sources': sources, 'coverage': coverage, 'complete': complete,
-            'recurring_terms': terms.most_common(20), 'calculated': False}
+            'recurring_terms': terms.most_common(20), 'calculated': False, 'plan': plan.model_dump()}
 
 
-def try_question(question, *, allowed_paths=None, folder=None):
+def try_question(question, *, allowed_paths=None, folder=None, previous_plan=None):
     """Fast schema-aware plans; ambiguous columns produce a clarification."""
     expression = re.fullmatch(r'\s*(?:(?:calculate|compute|what is|how much is)\s+)?([0-9.\s()+*/%\-]+)\??\s*', question, re.I)
     if expression and re.search(r'[+*/%\-]', expression[1]):
@@ -318,10 +430,11 @@ def try_question(question, *, allowed_paths=None, folder=None):
         ok = not value.startswith(('error:', 'calc error:'))
         return {'answer': value, 'results': [{'value': value}] if ok else [], 'sources': [], 'complete': ok,
                 'coverage': {'selected_files': 0}, 'calculated': True}
-    text = normalized(question)
+    from local_rag.preprocess import prepare_query
+    text = normalized(prepare_query(question).normalized)
     operations = [('statistics', r'\b(statistics|statistical)\b'), ('mean', r'\b(average|mean)\b'),
-                  ('median', r'\bmedian\b'), ('sum', r'\b(sum|total)\b'), ('min', r'\b(minimum|lowest)\b'),
-                  ('max', r'\b(maximum|highest)\b'), ('frequency', r'\b(frequency|distribution)\b'),
+                  ('median', r'\bmedian\b'), ('sum', r'\b(sum|total)\b'), ('min', r'\b(minimum|lowest|smallest|worst)\b'),
+                  ('max', r'\b(maximum|highest|largest|best|rank)\b'), ('frequency', r'\b(frequency|distribution)\b'),
                   ('count', r'\b(count|how many)\b.*\b(rows|records)\b')]
     operation = next((op for op, pattern in operations if re.search(pattern, text)), None)
     collection = bool(re.search(r'\b(all|these|folder|collection|across|spreadsheets|tables)\b', text))
@@ -332,27 +445,99 @@ def try_question(question, *, allowed_paths=None, folder=None):
             operation = 'compare'
     if operation is None:
         return None
+    if not collection and folder is None and previous_plan:
+        folder = previous_plan.get('folder')
+    header_match = re.search(r'\bheader(?:s)?(?: is| are)?(?: in| at)? row (\d+)\b', text)
+    header_row = int(header_match[1]) if header_match else ((previous_plan or {}).get('header_row',1) if not collection else 1)
+    sheet_match = re.search(r'''\bsheet\s+["']([^"']+)["']''', question, re.I)
+    sheet = sheet_match[1] if sheet_match else ((previous_plan or {}).get('sheet') if not collection else None)
     if allowed_paths is None and not folder:
         return {'answer': 'Choose the files or folder to analyze in this chat first.', 'sources': [],
                 'complete': False, 'coverage': {'selected_files': 0}, 'needs_clarification': True}
     if operation in {'summary', 'compare', 'count'}:
-        return analyze(AnalysisPlan(operation=operation, folder=folder, query=question), allowed_paths=allowed_paths)
+        return analyze(AnalysisPlan(operation=operation, folder=folder, query=question, header_row=header_row, sheet=sheet), allowed_paths=allowed_paths)
     files = select_files(allowed_paths=allowed_paths, folder=folder)
     headers = set()
+    numeric_headers = set()
     for file in files:
-        if Path(file['path']).suffix.lower() not in {'.csv', '.tsv', '.xlsx', '.xlsm'}:
-            continue
         try:
-            _, records, _ = _table(file['path'])
+            _, records, _ = _table(file['path'], header_row, sheet)
             if records:
                 headers.update(records[0]['values'])
+                for name in records[0]['values']:
+                    values = [_column(record['values'], name) for record in records[:20]]
+                    if values and all(number(value or '')[2] is None for value in values):
+                        numeric_headers.add(name)
         except Exception:
             continue
     # Match actual schema labels, preserving ambiguity rather than guessing a metric.
     matches = [h for h in headers if re.search(r'\b' + re.escape(normalized(h)) + r's?\b', text)]
+    if not matches:
+        from difflib import SequenceMatcher
+        words = text.split()
+        matches = [h for h in headers if ' ' not in normalized(h) and len(normalized(h)) >= 4 and any(
+            word[:2] == normalized(h)[:2] and SequenceMatcher(None, word.rstrip('s'), normalized(h).rstrip('s')).ratio() >= .8
+            for word in words)]
     group_by = [h for h in matches if re.search(r'\bby\s+' + re.escape(normalized(h)) + r's?\b', text)]
     fields = [h for h in matches if h not in group_by]
+    if operation in {'min', 'max'} and len(numeric_headers) == 1 and not any(h in numeric_headers for h in fields):
+        group_by = list(dict.fromkeys([*group_by, *fields]))
+        fields = list(numeric_headers)
+    if not fields and previous_plan and previous_plan.get('field') in headers:
+        fields = [previous_plan['field']]
+        if not group_by:
+            group_by = previous_plan.get('group_by', [])
     if len(fields) != 1:
         return {'answer': 'Which column should I analyze? Available columns: ' + (', '.join(sorted(headers)) or 'none with readable table data') + '.',
                 'sources': [], 'complete': False, 'coverage': {'selected_files': len(files)}, 'needs_clarification': True}
-    return analyze(AnalysisPlan(operation=operation, field=fields[0], group_by=group_by, folder=folder), allowed_paths=allowed_paths)
+    return analyze(AnalysisPlan(operation=operation, field=fields[0], group_by=group_by, folder=folder, header_row=header_row, sheet=sheet), allowed_paths=allowed_paths)
+
+
+def synthesize_evidence(report, question, *, base_url, model):
+    """Optional bounded explanation of every readable file's attributed evidence.
+
+    Never silently pack a subset of the collection. Large evidence bundles keep
+    the extractive report and disclose the unverified synthesis limitation.
+    """
+    from local_rag.answer import build_messages, SYSTEM_PROMPT
+    from local_rag.inference_access import validate_inference_url
+    from local_rag.local_ai import call_local_ai, _max_tokens
+    if report.get('calculated') or not report.get('results'):
+        return report
+    hits = [{'name': item['name'], 'text': '\n'.join(x['text'] for x in item['excerpts'])} for item in report['results']]
+    instruction = question + '\nUse these attributed excerpts only. Cite every source used. Do not claim exhaustive interpretation, and perform no calculations.'
+    messages = build_messages(instruction, hits)
+    # Counting UTF-8 bytes is a conservative upper bound for byte-token models.
+    required = sum(len(message['content'].encode()) for message in messages) + max(384, _max_tokens())
+    if required > 3072 or any(len(hit['text']) > 1200 for hit in hits):
+        return {**report, 'synthesis_status': 'evidence_exceeds_verified_context',
+                'answer': report['answer'] + '\nThis is an evidence overview. A full semantic synthesis of this collection exceeds the verified local context budget.'}
+    try:
+        validate_inference_url(base_url)
+    except (ValueError, PermissionError) as exc:
+        return {**report, 'synthesis_status': 'unavailable', 'synthesis_error': str(exc)}
+    key = hashlib.sha256(json.dumps([VERSION,SYSTEM_PROMPT,base_url,model,instruction,hits],sort_keys=True).encode()).hexdigest()
+    with store.connect() as conn:
+        conn.execute('CREATE TABLE IF NOT EXISTS analysis_synthesis_cache (key TEXT PRIMARY KEY, answer TEXT)')
+        row = conn.execute('SELECT answer FROM analysis_synthesis_cache WHERE key=?',(key,)).fetchone()
+        if row:
+            return {**report,'answer':row['answer'],'synthesis_status':'cached','llm_used':True}
+    context = 1536 if required <= 1536 else (2048 if required <= 2048 else 3072)
+    generated = call_local_ai(instruction,hits,base_url=base_url,model=model,context_tokens=context,timeout=45,tools=None)
+    answer = generated.get('answer') or ''
+    # The model explains language. It cannot authorize tools or add arithmetic.
+    evidence_numbers = set(re.findall(r'\d+(?:[.,]\d+)?',' '.join(hit['text'] for hit in hits)))
+    answer_body = answer
+    for hit in hits:
+        answer_body = answer_body.replace(hit['name'],'')
+    answer_body = re.sub(r'\[(\d+)\]', lambda m: '' if 1 <= int(m[1]) <= len(hits) else m[0], answer_body)
+    new_numbers = set(re.findall(r'\d+(?:[.,]\d+)?',answer_body)) - evidence_numbers
+    cited = all(hit['name'].casefold() in answer.casefold() for hit in hits)
+    if not generated.get('ok') or not cited or new_numbers:
+        return {**report,'synthesis_status':'unverified_output_rejected',
+                'synthesis_error':generated.get('error') or 'Missing source citations or unsupported numerical values'}
+    answer += f"\n\nEvidence coverage: {report['coverage']['processed_files']}/{report['coverage']['selected_files']} selected files; interpretation is based on the attributed excerpts."
+    with store.connect() as conn:
+        conn.execute('INSERT OR REPLACE INTO analysis_synthesis_cache VALUES (?,?)',(key,answer))
+        conn.commit()
+    return {**report,'answer':answer,'synthesis_status':'generated','llm_used':True,'llm_latency_ms':generated.get('latency_ms')}

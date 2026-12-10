@@ -85,6 +85,12 @@ def expand_synonyms(tokens: list[str]) -> list[str]:
 
 # Common informal / typo forms → canonical tokens. Original query is always kept.
 _SPELL_MAP = {
+    "wat": "what",
+    "wht": "what",
+    "avrage": "average",
+    "avarage": "average",
+    "averege": "average",
+    "statstics": "statistics",
     "dubi": "dubai",
     "dubaii": "dubai",
     "wer": "where",

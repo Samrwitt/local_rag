@@ -210,10 +210,8 @@ def _extract_text(path: Path) -> Extracted:
         raw = re.sub(r"(?is)<script.*?>.*?</script>", " ", raw)
         raw = re.sub(r"(?is)<style.*?>.*?</style>", " ", raw)
         raw = re.sub(r"(?s)<[^>]+>", " ", raw)
-    text = raw[:MAX_TEXT_CHARS]
+    text = raw
     warnings = []
-    if len(raw) > MAX_TEXT_CHARS:
-        warnings.append(f"text truncated to {MAX_TEXT_CHARS} characters")
     captured, source = _time_from_name(path.name)
     body_date, body_source = _date_from_text(text)
     if body_date:
@@ -299,7 +297,7 @@ def _extract_pptx(path: Path) -> Extracted:
     )
 
 
-def _extract_xlsx(path: Path) -> Extracted:
+def _extract_xlsx(path: Path, on_row=None) -> Extracted:
     """Stream stored cells without materializing empty spreadsheet rectangles."""
     import posixpath
     warnings, lines = [], []
@@ -329,6 +327,8 @@ def _extract_xlsx(path: Path) -> Extracted:
                     date_styles = {i for i, style in enumerate(styles) if is_date_format(formats.get(int(style.attrib.get('numFmtId',0)), ''))}
             missing_formulas = 0
             for sheet in book.iter(f'{SS_NS}sheet'):
+                if on_row:
+                    on_row(sheet.attrib.get('name','?'), 0, [])
                 target = targets.get(sheet.attrib.get(f'{R_NS}id'), '')
                 target = target.lstrip('/') if target.startswith('/') else posixpath.normpath(posixpath.join('xl',target))
                 if not target.startswith('xl/') or target not in archive.namelist():
@@ -338,7 +338,7 @@ def _extract_xlsx(path: Path) -> Extracted:
                     for _, row in ET.iterparse(stream, events=('end',)):
                         if row.tag != f'{SS_NS}row':
                             continue
-                        cells = []
+                        cells, stored_cells = [], []
                         for cell in row.iter(f'{SS_NS}c'):
                             value_node = cell.find(f'{SS_NS}v')
                             raw = value_node.text if value_node is not None else None
@@ -353,10 +353,16 @@ def _extract_xlsx(path: Path) -> Extracted:
                                 from openpyxl.utils.datetime import from_excel, MAC_EPOCH, WINDOWS_EPOCH
                                 raw = from_excel(float(raw), MAC_EPOCH if epoch_1904 else WINDOWS_EPOCH).isoformat()
                             if raw is None:
-                                missing_formulas += int(cell.find(f'{SS_NS}f') is not None)
+                                formula = cell.find(f'{SS_NS}f') is not None
+                                missing_formulas += int(formula)
+                                if formula:
+                                    stored_cells.append((cell.attrib.get('r','?'), None))
                                 continue
+                            stored_cells.append((cell.attrib.get('r','?'), raw))
                             cells.append(f"{cell.attrib.get('r','?')}:{raw}")
-                        if cells:
+                        if on_row:
+                            on_row(sheet.attrib.get('name','?'), int(row.attrib.get('r','0')), stored_cells)
+                        elif cells:
                             lines.append(f"Sheet {sheet.attrib.get('name','?')}: " + ' | '.join(cells))
                         row.clear()
             if missing_formulas:
@@ -364,7 +370,7 @@ def _extract_xlsx(path: Path) -> Extracted:
     except Exception as exc:
         return Extracted(kind='xlsx', warnings=[f'could not read xlsx: {exc}'])
     text = '\n'.join(lines)
-    if not text:
+    if not text and on_row is None:
         warnings.append('xlsx had no readable cached cell values')
     captured, source = _date_from_text(text)
     if captured is None:

@@ -126,36 +126,60 @@ def unregister_owned_copy(path):
     invalidate()
 
 
+def validate_operation(op):
+    action = (op.action or 'rename').lower()
+    if action not in {'rename', 'move', 'mkdir', 'copy'}:
+        raise ValueError('Unsupported file action')
+    source = Path(op.path)
+    authorized_local_path(str(source))
+    directory = source.is_dir()
+    if action == 'mkdir':
+        dest = Path(op.dest_dir) if op.dest_dir else source / op.new_name
+    elif action in {'move', 'copy'}:
+        if not op.dest_dir:
+            raise ValueError('Missing destination folder')
+        dest = Path(op.dest_dir) / source.name
+    else:
+        from local_rag.file_actions import _sanitize_new_name
+        name = _sanitize_new_name(op.new_name, '' if directory else op.path)
+        if not name:
+            raise ValueError('Invalid new name')
+        dest = source.with_name(name)
+    if not source.is_absolute() or not dest.is_absolute():
+        raise ValueError('Absolute paths required')
+    if action != 'rename':
+        authorized_local_path(str(dest))
+    if dest.exists() or dest.is_symlink():
+        raise FileExistsError(f'Already exists: {dest}')
+    prefix = str(dest).rstrip('/') + '/'
+    with store.connect() as conn:
+        occupied = conn.execute('SELECT 1 FROM files WHERE path=? OR substr(path,1,?)=? LIMIT 1',
+                                (str(dest), len(prefix), prefix)).fetchone()
+    if occupied:
+        raise ValueError('Destination has an existing registry entry; choose a different destination')
+    if action != 'mkdir' and not source.exists():
+        raise FileNotFoundError(str(source))
+    if action != 'mkdir' and directory and (dest == source or source in dest.parents):
+        raise ValueError('Cannot move or copy a folder into itself')
+    return action, source, dest, directory
+
+
+def preview_conflicts(ops):
+    conflicts, destinations = [], set()
+    for op in ops:
+        try:
+            _, _, destination, _ = validate_operation(op)
+            if str(destination) in destinations:
+                raise ValueError('Several operations target the same destination')
+            destinations.add(str(destination))
+        except Exception as exc:
+            conflicts.append({'path': op.path, 'error': str(getattr(exc, 'detail', exc))})
+    return conflicts
+
+
 def execute(op, *, batch_id=None):
     with _lock:
-        action = (op.action or 'rename').lower()
-        if action not in {'rename', 'move', 'mkdir', 'copy'}:
-            raise ValueError('Unsupported file action')
-        source = Path(op.path)
-        authorized_local_path(str(source))
-        directory = source.is_dir()
-        if action == 'mkdir':
-            dest = Path(op.dest_dir) if op.dest_dir else source / op.new_name
-        elif action in {'move', 'copy'}:
-            if not op.dest_dir:
-                raise ValueError('Missing destination folder')
-            dest = Path(op.dest_dir) / source.name
-        else:
-            from local_rag.file_actions import _sanitize_new_name
-            name = _sanitize_new_name(op.new_name, op.path)
-            if not name:
-                raise ValueError('Invalid new name')
-            dest = source.with_name(name)
-        if not source.is_absolute() or not dest.is_absolute():
-            raise ValueError('Absolute paths required')
-        if action != 'rename':
-            authorized_local_path(str(dest))
-        if dest.exists() or dest.is_symlink():
-            raise FileExistsError(f'Already exists: {dest}')
-        if action != 'mkdir' and not source.exists():
-            raise FileNotFoundError(str(source))
-        if action != 'mkdir' and directory and (dest == source or source in dest.parents):
-            raise ValueError('Cannot move or copy a folder into itself')
+        action, source, dest, directory = validate_operation(op)
         item = {'id': uuid.uuid4().hex, 'batch_id': batch_id, 'action': action, 'old_path': str(source), 'new_path': str(dest),
                 'old_name': op.old_name, 'new_name': dest.name, 'directory': directory,
                 'before': fingerprint(source) if action != 'mkdir' else None}

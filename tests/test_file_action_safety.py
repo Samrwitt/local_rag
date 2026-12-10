@@ -81,9 +81,10 @@ class FileActionSafetyTests(unittest.TestCase):
     def test_dangling_symlink_is_not_overwritten(self):
         dest = self.root / 'renamed.txt'
         dest.symlink_to(self.root / 'absent.txt')
-        self.request([self.op()])
-        result = self.request(confirm=True)
-        self.assertFalse(result.json()['ok'])
+        preview = self.request([self.op()])
+        self.assertFalse(preview.json()['ok'])
+        self.assertTrue(preview.json()['conflicts'])
+        self.assertEqual(self.request(confirm=True).status_code, 400)
         self.assertTrue(dest.is_symlink())
         self.assertTrue(self.source.exists())
 

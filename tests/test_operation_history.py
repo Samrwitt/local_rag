@@ -127,3 +127,32 @@ class OperationHistoryTests(unittest.TestCase):
         self.assertTrue(src.exists())
         self.assertEqual(recover()[0]['state'],'undone')
         self.assertIn(str(src),[r['path'] for r in store.list_files()])
+
+    def test_content_names_and_type_organization_use_actual_scope(self):
+        first=self.seed(self.root/'unhelpful.md')
+        second=self.seed(self.root/'second.txt')
+        with store.connect() as conn:
+            conn.execute('UPDATE chunks SET text=? WHERE path=?',('# Archive retention review\nDetails here.',str(first)))
+            conn.commit()
+        rows=store.list_files()
+        names=plan_renames('rename these files based on content',files=rows)
+        self.assertTrue(any(op.new_name=='archive_retention_review.md' for op in names))
+        types=plan_renames('organize these files by type',files=rows)
+        self.assertEqual({Path(op.dest_dir).name for op in types},{'MD','TXT'})
+        self.assertTrue(apply_renames(types)['ok'])
+        self.assertTrue((self.root/'MD'/'unhelpful.md').exists())
+        self.assertTrue((self.root/'TXT'/'second.txt').exists())
+
+    def test_unsupported_move_does_not_turn_into_rename(self):
+        from unittest.mock import patch
+        rows=[{'path':str(self.root/'Downloads'/'paper.txt'),'name':'paper.txt'}]
+        with patch('local_rag.file_actions._indexed_files',return_value=rows):
+            self.assertEqual(plan_renames('move all files from downloads into finance'),[])
+
+    def test_conversation_cancel_clears_pending_plan(self):
+        from local_rag.file_actions import set_pending,handle_rename_query,get_pending
+        source=self.seed(self.root/'original.md')
+        set_pending('cancel-test',[RenameOp(str(source),source.name,'renamed.md')])
+        handle_rename_query('cancel',session_id='cancel-test')
+        self.assertEqual(get_pending('cancel-test'),[])
+        self.assertTrue(source.exists())

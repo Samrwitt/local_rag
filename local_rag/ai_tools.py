@@ -357,7 +357,13 @@ def tool_collection_analysis(args: dict) -> str:
         return "Choose a chat collection before using collection analysis."
     try:
         result = analyze(AnalysisPlan.model_validate(args), allowed_paths=_allowed_paths.get())
-        return json.dumps(result, ensure_ascii=False)
+        compact = {'coverage': result['coverage'], 'complete': result['complete'], 'results': result['results'],
+                   'answer': result['answer'], 'calculated': result['calculated']}
+        encoded = json.dumps(compact, ensure_ascii=False)
+        if len(encoded) > 3500:
+            return json.dumps({'coverage': result['coverage'], 'complete': result['complete'],
+                               'explanation_available': False, 'answer': 'The full result exceeds the verified explanation context. Do not infer conclusions from an omitted subset; ask for a narrower grouping.'})
+        return encoded
     except (ValueError, TypeError) as exc:
         return f"analysis error: {exc}"
 

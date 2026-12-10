@@ -276,6 +276,8 @@ def _parse_explicit_pairs(query: str, files: list[dict]) -> list[RenameOp]:
 
 def _parse_name_content_batch(query: str, files: list[dict]) -> list[RenameOp]:
     """Rename to person_content.ext using a user-given example pattern."""
+    if not _is_name_content_style(query) or not re.search(r'\b(rename|renaming|like|naming)\b', query, re.I):
+        return []
     if not (_is_name_content_style(query) or _folder_hint(query)):
         # Still allow if query has rename + folder + like example
         if not re.search(r"\brename\b", query or "", re.I):
@@ -347,12 +349,10 @@ def _parse_pattern_batch(query: str, files: list[dict]) -> list[RenameOp]:
             matched = [f for f in files if f.get("kind") in {"pdf", "docx", "text"}]
         elif re.search(r"\bvideos?\b", q, re.I):
             matched = [f for f in files if f.get("kind") == "video"]
-    if not matched:
+    if not matched and (_folder_hint(query) or re.search(r'\ball\s+(?:my\s+)?files\b', q, re.I)):
         matched = _filter_by_folder(files, _folder_hint(query))
     if not matched:
         return []
-    if len(matched) > 40:
-        matched = matched[:40]
 
     ops = []
     width = max(2, len(str(len(matched))))
@@ -484,7 +484,7 @@ def _parse_moves(query: str, files: list[dict]) -> list[RenameOp]:
     return ops
 
 
-def plan_renames(query: str) -> list[RenameOp]:
+def plan_renames(query: str, *, files: list[dict] | None = None) -> list[RenameOp]:
     # Explicit quoted paths support folders and names outside extension lists.
     explicit = re.fullmatch(r'\s*(rename|move|copy)\s+(?:folder\s+|file\s+)?["\']([^"\']+)["\']\s+(?:to|into|as)\s+["\']([^"\']+)["\']\s*', query, re.I)
     if explicit:
@@ -493,10 +493,53 @@ def plan_renames(query: str) -> list[RenameOp]:
         if source.is_absolute():
             return [RenameOp(str(source), source.name, target if action.lower() == 'rename' else source.name,
                              action=action.lower(), dest_dir=target if action.lower() != 'rename' else '')]
-    files = _indexed_files()
     mkdir_ops = _parse_mkdir(query)
     if mkdir_ops:
         return mkdir_ops
+    scoped = files is not None
+    files = files if scoped else _indexed_files()
+    folder_hint = _folder_hint(query)
+    selected = _filter_by_folder(files, folder_hint) if folder_hint else (files if scoped else _match_files(query, files))
+    if re.search(r'\b(organize|organise|arrange|sort)\b', query, re.I) and re.search(r'\bby\s+(type|date)\b', query, re.I):
+        by_date = bool(re.search(r'\bby\s+date\b', query, re.I))
+        ops = []
+        for row in selected:
+            source = Path(row['path'])
+            label = (row.get('captured_at') or '')[:7] if by_date else (source.suffix.lstrip('.').upper() or 'Other')
+            if by_date and not re.fullmatch(r'\d{4}-\d{2}', label):
+                label = 'Unknown date'
+            if source.parent.name == label:
+                continue
+            ops.append(RenameOp(str(source), source.name, source.name, 'move', str(source.parent / label)))
+        return ops
+    if re.search(r'\brename\b.*\b(?:based on|according to|by|using)\s+(?:their\s+|the\s+)?contents?\b', query, re.I):
+        import hashlib
+        used = set()
+        ops = []
+        with store.connect() as conn:
+            for row in selected:
+                chunks = conn.execute('SELECT text FROM chunks WHERE path=? ORDER BY ordinal', (row['path'],)).fetchall()
+                text = '\n'.join(c['text'] for c in chunks if c['text'] and not c['text'].startswith('File:'))
+                lines = [line.strip('# \t') for line in text.splitlines() if line.strip()]
+                if not lines:
+                    continue
+                words = re.findall(r'\w+', lines[0], re.UNICODE)[:12]
+                stem = '_'.join(words).lower()[:90].strip('_')
+                if not stem:
+                    continue
+                source = Path(row['path'])
+                name = stem + source.suffix
+                if name == source.name:
+                    continue
+                destination = source.with_name(name)
+                if destination.exists() or str(destination) in used:
+                    name = stem + '_' + hashlib.sha256(text.encode()).hexdigest()[:10] + source.suffix
+                    destination = source.with_name(name)
+                if destination.exists() or str(destination) in used:
+                    continue
+                used.add(str(destination))
+                ops.append(RenameOp(str(source), source.name, name))
+        return ops
     is_copy = bool(re.match(r'\s*copy\b', query, re.I))
     move_ops = _parse_moves(re.sub(r'^\s*copy\b', 'move', query, flags=re.I) if is_copy else query, files)
     if move_ops:
@@ -516,7 +559,8 @@ def plan_renames(query: str) -> list[RenameOp]:
 
 def _rename_help_tips() -> str:
     """Build coaching tips from the user's indexed files (no hardcoded demos)."""
-    files = _indexed_files()
+    with store.connect() as conn:
+        files = [dict(row) for row in conn.execute("SELECT path,name,kind FROM files WHERE COALESCE(status,'active') != 'missing' LIMIT 8")]
     if not files:
         return (
             "Add some files first, then try:\n"
@@ -652,7 +696,8 @@ def handle_rename_query(query: str, *, session_id: str | None = None) -> dict:
             "rename_result": result,
         }
 
-    ops = plan_renames(query)
+    scoped_files = store.list_files(chat_id=session_id) if session_id and store.get_chat(session_id) else None
+    ops = plan_renames(query, files=scoped_files)
     if not ops:
         return {
             "intent": "file_rename",
@@ -663,9 +708,15 @@ def handle_rename_query(query: str, *, session_id: str | None = None) -> dict:
             "needs_confirm": False,
         }
 
+    from local_rag.operation_history import preview_conflicts
+    conflicts = preview_conflicts(ops)
+    if conflicts:
+        clear_pending(session_id)
+        return {'intent': 'file_rename', 'answer': 'These changes need correction before confirmation:\n' + '\n'.join(f"{item['path']}: {item['error']}" for item in conflicts),
+                'abstained': True, 'sources': [], 'rename_plan': [], 'needs_confirm': False, 'conflicts': conflicts}
     set_pending(session_id, ops)
     lines = ["Here’s the planned change:"]
-    for i, op in enumerate(ops[:20], start=1):
+    for i, op in enumerate(ops, start=1):
         act = (op.action or "rename").lower()
         if act == "mkdir":
             lines.append(f"{i}. create folder {op.dest_dir or op.new_name}")
@@ -673,8 +724,6 @@ def handle_rename_query(query: str, *, session_id: str | None = None) -> dict:
             lines.append(f"{i}. {act}: {op.path} → {Path(op.dest_dir) / Path(op.path).name}")
         else:
             lines.append(f"{i}. {op.path} → {Path(op.path).with_name(op.new_name)}")
-    if len(ops) > 20:
-        lines.append(f"…and {len(ops) - 20} more")
     lines.append("Say “yes” or press Apply changes to continue.")
     return {
         "intent": "file_rename",

@@ -112,6 +112,10 @@ _CONTENT_GENERIC = re.compile(
 
 def classify_question(question: str) -> QuestionPlan:
     q = (question or "").strip()
+    from local_rag.preprocess import prepare_query
+    prepared = prepare_query(q)
+    if any(hint.startswith('spell_corrected:') for hint in prepared.intent_hints):
+        q = prepared.normalized
     if not q:
         return QuestionPlan(INTENT_RETRIEVAL, False, False, False, False, True)
     if _GREETING.search(q) and len(q) < 40:

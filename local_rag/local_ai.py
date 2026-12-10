@@ -214,6 +214,7 @@ def call_local_ai(
     tool_executor: Callable[[str, dict], str] | None = None,
     timeout: int = 45,
     max_tool_rounds: int = 2,
+    context_tokens: int | None = None,
 ) -> dict:
     """Generate an answer; optionally run validated tools (Gemini-like).
 
@@ -233,6 +234,8 @@ def call_local_ai(
     body = build_chat_payload(
         question, hits, model=mid, images=images, tools=tools, stream=False
     )
+    if context_tokens is not None:
+        body['options']['num_ctx'] = max(1024, min(3072, int(context_tokens)))
     url = host + "/api/chat"
     try:
         for _round in range(max(1, max_tool_rounds)):
