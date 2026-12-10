@@ -70,3 +70,24 @@ class ContentCoverageTests(unittest.TestCase):
                                question='Compare these documents',sources=[{'name':'A.txt'},{'name':'B.txt'}])
         self.assertIn('31',result)
         self.assertIn('60',result)
+
+    def test_amount_and_email_match_requested_field(self):
+        hits=[{'name':'terms.txt','text':'Salary cost: USD 2000\nTermination cost: USD 500\nPersonal email: private@example.invalid\nEmployer email: office@example.invalid\n'}]
+        amount=extraction_direct_answer('What is the termination cost?',hits)
+        email=extraction_direct_answer('What is the employer email?',hits)
+        self.assertIn('500',amount or '')
+        self.assertNotIn('2000',amount or '')
+        self.assertIn('office@example.invalid',email or '')
+        self.assertNotIn('private@example.invalid',email or '')
+
+    def test_excel_format_currency_percentage_and_identifier_preserved(self):
+        from openpyxl import Workbook
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/'formats.xlsx';book=Workbook();sheet=book.active
+            sheet.append(['ID','Amount','Ratio']);sheet.append([1,42,.5])
+            sheet['A2'].number_format='0000';sheet['B2'].number_format='[$USD-409]0.00';sheet['C2'].number_format='0%'
+            book.save(path);book.close()
+            text=_extract_xlsx(path).text
+            self.assertIn('A2:0001',text)
+            self.assertIn('B2:USD 42',text)
+            self.assertIn('C2:50.0%',text)

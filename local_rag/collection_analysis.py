@@ -18,7 +18,7 @@ from collections import Counter, defaultdict
 from decimal import Decimal, InvalidOperation, localcontext
 from pathlib import Path
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 from typing import Literal
 from local_rag import store
 from local_rag.path_access import authorized_local_path
@@ -27,6 +27,7 @@ VERSION = 'tables-v1'
 
 
 class AnalysisPlan(BaseModel):
+    model_config = ConfigDict(extra='forbid')
     operation: Literal['sum', 'mean', 'median', 'min', 'max', 'count', 'statistics', 'frequency', 'summary', 'compare'] = 'summary'
     field: str | None = None
     group_by: list[str] = Field(default_factory=list, max_length=6)
@@ -63,7 +64,7 @@ def _cache(conn):
 
 def _signature(target, before=None, header_row=1, sheet=None):
     before = before or target.stat()
-    version = 'xlsx-v3' if target.suffix.lower() in {'.xlsx','.xlsm'} else (VERSION if target.suffix.lower() in {'.csv','.tsv'} else 'labeled-v2')
+    version = 'xlsx-v4' if target.suffix.lower() in {'.xlsx','.xlsm'} else (VERSION if target.suffix.lower() in {'.csv','.tsv'} else 'labeled-v2')
     return f'{version}:{before.st_dev}:{before.st_ino}:{before.st_size}:{before.st_mtime_ns}:{before.st_ctime_ns}:{header_row}:{sheet}'
 
 
@@ -121,7 +122,8 @@ def _load_table(path, header_row=1, sheet=None):
                 dialect = csv.excel_tab if target.suffix.lower() == '.tsv' else csv.excel
             reader = csv.reader(source, dialect)
             for _ in range(header_row - 1):
-                next(reader, None)
+                if next(reader, None) is None:
+                    raise ValueError('Chosen header row is beyond the end of this file')
             headers = next(reader, [])
             if len({normalized(h) for h in headers}) != len(headers) or any(not normalized(h) for h in headers):
                 raise ValueError('Missing or duplicate column headings; select a clean header row first')
@@ -218,7 +220,7 @@ def number(value):
     text = str(value).strip()
     if not text:
         return None, '', 'missing'
-    match = re.fullmatch(r'(?P<prefix>[$€£]|[A-Z]{3})?\s*(?P<value>[+-]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d*)?|\.\d+)(?:[Ee][+-]?\d{1,3})?)\s*(?P<unit>[^\d\s]+)?', text)
+    match = re.fullmatch(r'(?P<prefix>[$€£¥₹]|[A-Z]{3})?\s*(?P<value>[+-]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d*)?|\.\d+)(?:[Ee][+-]?\d{1,3})?)\s*(?P<unit>[^\d\s]+)?', text)
     if not match:
         return None, '', 'invalid'
     try:
@@ -443,11 +445,15 @@ def try_question(question, *, allowed_paths=None, folder=None, previous_plan=Non
             operation = 'summary'
         elif re.search(r'\b(compare|comparison)\b', text):
             operation = 'compare'
-    if operation is None:
+    needs_model_plan = operation is None and bool(re.search(r'\b(calculate|compute|analyze|analyse|how much|spent|spend|spread|trend)\b', text))
+    if operation is None and not needs_model_plan:
         return None
     if not collection and folder is None and previous_plan:
         folder = previous_plan.get('folder')
     header_match = re.search(r'\bheader(?:s)?(?: is| are)?(?: in| at)? row (\d+)\b', text)
+    if header_match and (len(header_match[1]) > 7 or not 1 <= int(header_match[1]) <= 1048576):
+        return {'answer': 'Choose a header row between 1 and 1048576.', 'sources': [], 'complete': False,
+                'coverage': {'selected_files': 0}, 'needs_clarification': True}
     header_row = int(header_match[1]) if header_match else ((previous_plan or {}).get('header_row',1) if not collection else 1)
     sheet_match = re.search(r'''\bsheet\s+["']([^"']+)["']''', question, re.I)
     sheet = sheet_match[1] if sheet_match else ((previous_plan or {}).get('sheet') if not collection else None)
@@ -478,7 +484,7 @@ def try_question(question, *, allowed_paths=None, folder=None, previous_plan=Non
         matches = [h for h in headers if ' ' not in normalized(h) and len(normalized(h)) >= 4 and any(
             word[:2] == normalized(h)[:2] and SequenceMatcher(None, word.rstrip('s'), normalized(h).rstrip('s')).ratio() >= .8
             for word in words)]
-    group_by = [h for h in matches if re.search(r'\bby\s+' + re.escape(normalized(h)) + r's?\b', text)]
+    group_by = [h for h in matches if re.search(r'\b(?:by|for each|per)\s+' + re.escape(normalized(h)) + r's?\b', text)]
     fields = [h for h in matches if h not in group_by]
     if operation in {'min', 'max'} and len(numeric_headers) == 1 and not any(h in numeric_headers for h in fields):
         group_by = list(dict.fromkeys([*group_by, *fields]))
@@ -487,9 +493,11 @@ def try_question(question, *, allowed_paths=None, folder=None, previous_plan=Non
         fields = [previous_plan['field']]
         if not group_by:
             group_by = previous_plan.get('group_by', [])
-    if len(fields) != 1:
+    if len(fields) != 1 or needs_model_plan:
         return {'answer': 'Which column should I analyze? Available columns: ' + (', '.join(sorted(headers)) or 'none with readable table data') + '.',
-                'sources': [], 'complete': False, 'coverage': {'selected_files': len(files)}, 'needs_clarification': True}
+                'sources': [], 'complete': False, 'coverage': {'selected_files': len(files)}, 'needs_clarification': True,
+                'available_columns': sorted(headers), 'numeric_columns': sorted(numeric_headers),
+                'scope_plan': {'folder':folder,'header_row':header_row,'sheet':sheet}}
     return analyze(AnalysisPlan(operation=operation, field=fields[0], group_by=group_by, folder=folder, header_row=header_row, sheet=sheet), allowed_paths=allowed_paths)
 
 
@@ -541,3 +549,41 @@ def synthesize_evidence(report, question, *, base_url, model):
         conn.execute('INSERT OR REPLACE INTO analysis_synthesis_cache VALUES (?,?)',(key,answer))
         conn.commit()
     return {**report,'answer':answer,'synthesis_status':'generated','llm_used':True,'llm_latency_ms':generated.get('latency_ms')}
+
+
+class AnalyticalChoice(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    operation: Literal['sum','mean','median','min','max','count','statistics','frequency','summary','compare']
+    field: str
+    group_by: list[str] = Field(default_factory=list,max_length=6)
+    record_keys: list[str] = Field(default_factory=list,max_length=6)
+
+
+def interpret_analysis(question, clarification, *, allowed_paths, base_url, model):
+    """Qwen chooses a validated plan; the backend performs every calculation."""
+    from local_rag.local_ai import call_local_ai
+    columns=clarification.get('available_columns',[])
+    if not columns:
+        return clarification
+    schema_text=json.dumps({'columns':columns,'numeric_columns':clarification.get('numeric_columns',[])},ensure_ascii=False)
+    if len(schema_text.encode())>1200:
+        return {**clarification,'interpretation_status':'schema_exceeds_verified_context'}
+    schema = AnalyticalChoice.model_json_schema()
+    schema['properties']['field'] = {'type':'string','enum':columns}
+    for key in ('group_by','record_keys'):
+        schema['properties'][key]['items'] = {'type':'string','enum':columns}
+    task = question + '\nMethod meanings: statistics returns dispersion, variance, standard deviation and other descriptive statistics. Mean is the arithmetic average. Choose the numeric metric; group_by names the requested categories.'
+    interpreted=call_local_ai(task,[{'name':'Available columns','text':schema_text}],base_url=base_url,model=model,
+                              response_schema=schema,context_tokens=2048,tools=None,timeout=20,max_tool_rounds=1)
+    try:
+        if not interpreted.get('ok'):
+            raise ValueError(interpreted.get('error') or 'Model planning unavailable')
+        choice=AnalyticalChoice.model_validate_json(interpreted['answer'])
+        chosen=[value for value in [choice.field,*choice.group_by,*choice.record_keys] if value]
+        if any(value not in columns for value in chosen):
+            raise ValueError('Model selected an unknown column')
+        plan=AnalysisPlan(**choice.model_dump(),**clarification.get('scope_plan',{}),query=question)
+        result=analyze(plan,allowed_paths=allowed_paths)
+        return {**result,'interpretation_status':'validated_local_model_plan','interpretation_plan':plan.model_dump()}
+    except (ValueError,TypeError) as exc:
+        return {**clarification,'interpretation_status':'unverified_plan_rejected','interpretation_error':str(exc)}

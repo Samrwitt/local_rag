@@ -1292,6 +1292,12 @@ def query(body: QueryRequest):
         analysis = try_question(question, allowed_paths=set(store.list_chat_paths(chat_id)) if chat_id else None,
                                 folder=body.folder, previous_plan=previous_plan)
     if analysis is not None:
+        if analysis.get('needs_clarification') and analysis.get('available_columns') and resolved_answer_mode(body.mode) not in {'local', 'verified', 'gemini', 'ai'}:
+            from local_rag.collection_analysis import interpret_analysis
+            url, model = resolved_ollama(body.llm_base_url, body.llm_model)
+            with interactive_session():
+                analysis = interpret_analysis(question, analysis, allowed_paths=set(store.list_chat_paths(chat_id)) if chat_id else None,
+                                              base_url=url, model=model)
         if not analysis.get('calculated') and analysis.get('results') and resolved_answer_mode(body.mode) not in {'local', 'verified', 'gemini', 'ai'}:
             from local_rag.collection_analysis import synthesize_evidence
             url, model = resolved_ollama(body.llm_base_url, body.llm_model)
@@ -1401,7 +1407,7 @@ def query(body: QueryRequest):
         from local_rag.content_inspect import _question_field
         requested_field = _question_field(result.get('resolved_question') or question)
         if requested_field:
-            payload['answer'] = f"I couldn't find the requested {requested_field} in the indexed contents of these files."
+            payload['answer'] = f"I couldn't find enough evidence to determine the requested {requested_field} from the indexed contents of these files."
             payload['abstained'] = True
             payload['answer_incomplete'] = True
 

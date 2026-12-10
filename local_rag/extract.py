@@ -297,6 +297,42 @@ def _extract_pptx(path: Path) -> Extracted:
     )
 
 
+def _stored_number_text(raw, number_format):
+    """Preserve explicit format units/percentages and zero-padded identifiers."""
+    from decimal import Decimal, localcontext
+    if len(number_format) > 512:
+        raise ValueError('Number format exceeds the verified format budget')
+    value = Decimal(raw)
+    sections = number_format.split(';')
+    chosen = sections[1] if value < 0 and len(sections) > 1 else (sections[2] if value == 0 and len(sections) > 2 else sections[0])
+    masked = re.sub(r'"[^"]*"|\[[^\]]*\]|\\.', lambda m: ' ' * len(m[0]), chosen)
+    placeholder = re.search(r'[0#?]', masked)
+    if not placeholder:
+        return raw
+    percentages = masked.count('%')
+    if percentages > 1:
+        raise ValueError('Repeated percentage formatting is not supported')
+    if percentages:
+        with localcontext() as context:
+            context.prec = max(128, len(value.as_tuple().digits) + 4)
+            raw = str(value * 100)
+    elif re.fullmatch(r'0{2,}', masked.strip()) and value == value.to_integral_value():
+        raw = ('-' if value < 0 else '') + str(abs(int(value))).zfill(len(masked.strip()))
+    code = re.search(r'\[\$([A-Z]{3})(?:-[^\]]+)?\]', chosen)
+    currency = code[1] if code else None
+    if currency is None:
+        locale_free = re.sub(r'\[\$-[^\]]+\]', '', chosen)
+        symbol = re.search(r'[$€£¥₹]', locale_free)
+        currency = symbol[0] if symbol else ''
+    prefix, suffix = [], []
+    for literal in re.finditer(r'"([^"]*)"|\\(.)', chosen):
+        text = literal[1] if literal[1] is not None else literal[2]
+        text = re.sub(r'[$€£¥₹]', '', text).strip()
+        if text:
+            (prefix if literal.start() < placeholder.start() else suffix).append(text)
+    return ' '.join(part for part in [currency, *prefix, raw + ('%' if percentages else ''), *suffix] if part)
+
+
 def _extract_xlsx(path: Path, on_row=None) -> Extracted:
     """Stream stored cells without materializing empty spreadsheet rectangles."""
     import posixpath
@@ -313,7 +349,7 @@ def _extract_xlsx(path: Path, on_row=None) -> Extracted:
                         if node.tag == f'{SS_NS}si':
                             shared.append(''.join(t.text or '' for t in node.iter(f'{SS_NS}t')))
                             node.clear()
-            date_styles = set()
+            date_styles, style_formats = set(), {}
             epoch_1904 = book.find(f'{SS_NS}workbookPr')
             epoch_1904 = epoch_1904 is not None and epoch_1904.attrib.get('date1904') in {'1','true'}
             if 'xl/styles.xml' in archive.namelist():
@@ -324,7 +360,8 @@ def _extract_xlsx(path: Path, on_row=None) -> Extracted:
                     formats[int(fmt.attrib['numFmtId'])] = fmt.attrib.get('formatCode','')
                 styles = style_root.find(f'{SS_NS}cellXfs')
                 if styles is not None:
-                    date_styles = {i for i, style in enumerate(styles) if is_date_format(formats.get(int(style.attrib.get('numFmtId',0)), ''))}
+                    style_formats = {i:formats.get(int(style.attrib.get('numFmtId',0)), '') for i, style in enumerate(styles)}
+                    date_styles = {i for i, fmt in style_formats.items() if is_date_format(fmt)}
             missing_formulas = 0
             for sheet in book.iter(f'{SS_NS}sheet'):
                 if on_row:
@@ -352,6 +389,8 @@ def _extract_xlsx(path: Path, on_row=None) -> Extracted:
                             elif raw is not None and kind in {None, 'n'} and int(cell.attrib.get('s',0)) in date_styles:
                                 from openpyxl.utils.datetime import from_excel, MAC_EPOCH, WINDOWS_EPOCH
                                 raw = from_excel(float(raw), MAC_EPOCH if epoch_1904 else WINDOWS_EPOCH).isoformat()
+                            elif raw is not None and kind in {None, 'n'}:
+                                raw = _stored_number_text(raw, style_formats.get(int(cell.attrib.get('s',0)), 'General'))
                             if raw is None:
                                 formula = cell.find(f'{SS_NS}f') is not None
                                 missing_formulas += int(formula)

@@ -513,12 +513,18 @@ def _value_near_label(text: str, field: str) -> str | None:
         return None
     field_l = field.lower()
     kind = _field_kind(field_l)
-    if kind == "email":
-        m = _EMAIL.search(text)
-        return m.group(0) if m else None
-    if kind == "amount":
-        m = _AMOUNT.search(text)
-        return m.group(0).strip() if m else None
+    if kind in {'email', 'amount'}:
+        for pattern in _label_patterns(field, kind='generic'):
+            for match in pattern.finditer(text):
+                raw = match[1].strip()
+                if kind == 'email' and _EMAIL.fullmatch(raw):
+                    return raw
+                if kind == 'amount' and re.fullmatch(r'(?:[A-Z]{3}|[$€£¥₹])?\s*[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s*(?:[A-Z]{3}|birr|[$€£¥₹])?',raw,re.I):
+                    return raw
+        if kind == 'email' and field_l.strip() == 'email':
+            values = set(_EMAIL.findall(text))
+            return next(iter(values)) if len(values) == 1 else None
+        return None
 
     field_tokens = {t for t in re.split(r"[^a-z0-9]+", field_l) if len(t) > 1}
 
@@ -660,7 +666,7 @@ def extraction_direct_answer(question: str, hits: list[dict]) -> str | None:
         elif kind == "name":
             lead = f"The {field} is **{value}**."
         else:
-            lead = f"**{value}**"
+            lead = f"The {field} is **{value}**."
         return format_fact_answer(lead, source_name=name)
     return None
 
