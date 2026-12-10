@@ -50,8 +50,8 @@ def is_interactive() -> bool:
         return _interactive_depth > 0 or time.monotonic() < _interactive_until
 
 
-def wait_while_interactive(*, poll_s: float = 0.2, max_wait_s: float = 120.0) -> None:
-    """Indexing workers call this between files to yield to chat."""
+def wait_while_interactive(*, poll_s: float = 0.05, max_wait_s: float = 0.25) -> None:
+    """Bounded yield preserves progress/cancellation during continuous chat."""
     deadline = time.monotonic() + max_wait_s
     while is_interactive() and time.monotonic() < deadline:
         time.sleep(poll_s)

@@ -19,8 +19,26 @@ from urllib import error, request
 
 from local_rag.settings import ROOT
 
-DEFAULT_BASE_URL = "http://127.0.0.1:11434/v1"
-DEFAULT_MODEL = "qwen3:4b-instruct"
+# Prefer SHELF_OLLAMA_HOST / OLLAMA_HOST so a newer vendor binary can run
+# beside an older system daemon (e.g. 127.0.0.1:11435).
+def _default_base_url() -> str:
+    host = (
+        os.environ.get("SHELF_OLLAMA_HOST")
+        or os.environ.get("OLLAMA_HOST")
+        or "127.0.0.1:11434"
+    ).strip()
+    if host.startswith("http://") or host.startswith("https://"):
+        root = host.rstrip("/")
+    else:
+        root = "http://" + host.rstrip("/")
+    if root.endswith("/v1"):
+        return root
+    return root + "/v1"
+
+
+DEFAULT_BASE_URL = _default_base_url()
+# Unified multimodal default (Qwen3.5). Falls back via _pick_model if missing.
+DEFAULT_MODEL = os.environ.get("SHELF_LOCAL_AI_MODEL", "qwen3.5:0.8b").strip() or "qwen3.5:0.8b"
 INSTALL_URL = "https://ollama.com/download"
 
 _lock = threading.Lock()
@@ -51,13 +69,20 @@ def _host_root(base_url: str | None = None) -> tuple[str, str]:
 
 
 def find_ollama_binary() -> str | None:
-    """Prefer a Shelf-bundled Ollama, then system PATH."""
+    """Prefer a Shelf-bundled Ollama, then system PATH.
+
+    Prefer ``vendor/ollama-new`` (newer binary for Qwen3.5) over legacy
+    ``vendor/ollama`` when both exist.
+    """
     names = ["ollama.exe", "ollama"] if os.name == "nt" else ["ollama"]
     candidates: list[Path] = []
     for base in (ROOT, Path(getattr(sys, "_MEIPASS", ROOT))):
         for name in names:
             candidates.extend(
                 [
+                    base / "vendor" / "ollama-new" / "bin" / name,
+                    base / "vendor" / "ollama-new" / name,
+                    base / "vendor" / "ollama" / "bin" / name,
                     base / "vendor" / "ollama" / name,
                     base / "ollama" / name,
                     base / name,
@@ -127,6 +152,8 @@ def probe_ollama(base_url: str | None = None, timeout: float = 1.5) -> dict:
 
 def _pick_model(models: list[str]) -> str:
     preferred = (
+        "qwen3.5:0.8b",
+        "qwen3.5:2b",
         "qwen3:4b-instruct",
         "qwen3:4b",
         "qwen2.5:3b",
@@ -186,6 +213,22 @@ def start_ollama_serve(binary: str | None = None) -> bool:
     probe = probe_ollama()
     if probe.get("reachable"):
         return True
+    env = os.environ.copy()
+    # Prefer env host; keep vendor lib path for the bundled binary.
+    host = (
+        os.environ.get("SHELF_OLLAMA_HOST")
+        or os.environ.get("OLLAMA_HOST")
+        or ""
+    ).strip()
+    if host:
+        env["OLLAMA_HOST"] = host
+    lib_dir = Path(binary).resolve().parent.parent / "lib" / "ollama"
+    if not lib_dir.is_dir():
+        lib_dir = Path(binary).resolve().parent / "lib" / "ollama"
+    if lib_dir.is_dir():
+        env["LD_LIBRARY_PATH"] = str(lib_dir) + (
+            ":" + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else ""
+        )
     try:
         _serve_proc = subprocess.Popen(
             [binary, "serve"],
@@ -193,6 +236,7 @@ def start_ollama_serve(binary: str | None = None) -> bool:
             stderr=subprocess.DEVNULL,
             stdin=subprocess.DEVNULL,
             start_new_session=True,
+            env=env,
         )
     except OSError:
         return False
@@ -210,6 +254,14 @@ def pull_model(model: str, binary: str | None = None, timeout: int = 3600) -> di
     model = (model or DEFAULT_MODEL).strip() or DEFAULT_MODEL
     if not binary:
         return {"ok": False, "error": "ollama binary not found", "model": model}
+    env = os.environ.copy()
+    host = (
+        os.environ.get("SHELF_OLLAMA_HOST")
+        or os.environ.get("OLLAMA_HOST")
+        or ""
+    ).strip()
+    if host:
+        env["OLLAMA_HOST"] = host
     try:
         proc = subprocess.run(
             [binary, "pull", model],
@@ -217,6 +269,7 @@ def pull_model(model: str, binary: str | None = None, timeout: int = 3600) -> di
             text=True,
             timeout=timeout,
             check=False,
+            env=env,
         )
     except subprocess.TimeoutExpired:
         return {"ok": False, "error": "model download timed out", "model": model}

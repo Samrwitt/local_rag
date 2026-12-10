@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from local_rag.performance import timed
+
 import threading
 from dataclasses import dataclass
 
@@ -10,6 +12,7 @@ import numpy as np
 from local_rag import store
 
 _lock = threading.Lock()
+_lexical_lock = threading.Lock()
 _cache: "DenseIndex | None" = None
 _cache_key: tuple | None = None
 
@@ -28,6 +31,24 @@ class DenseIndex:
     rows: list  # sqlite Row-like dicts
     matrix: np.ndarray  # (n, d) L2-normalized float32
     faiss_index: object | None = None
+    lexical_cache: tuple | None = None
+
+    def lexical_index(self, rows, allowed_paths=None):
+        """Reuse query-independent tokenization; retain only one scope per snapshot."""
+        from pathlib import Path
+        from local_rag.lexical import BM25Index, LexDoc
+
+        scope = frozenset(allowed_paths) if allowed_paths is not None else None
+        with _lexical_lock:
+            if self.lexical_cache is not None and self.lexical_cache[0] == scope:
+                return self.lexical_cache[1]
+            index = BM25Index()
+            index.build([
+                LexDoc(doc_id=f"doc:{row['id']}", text=f"{Path(row['path']).name}\n{row['text'] or ''}", meta={})
+                for row in rows
+            ])
+            self.lexical_cache = (scope, index)
+            return index
 
     def scores(self, qvec: np.ndarray, top_n: int | None = None) -> list[tuple[str, float]]:
         if self.matrix.size == 0:
@@ -55,9 +76,9 @@ class DenseIndex:
 
 def _key() -> tuple:
     with store.connect() as conn:
-        n = conn.execute("SELECT COUNT(*) AS c FROM chunks").fetchone()["c"]
-        tip = conn.execute("SELECT MAX(id) AS m FROM chunks").fetchone()["m"]
-    return (int(n or 0), int(tip or 0))
+        database = conn.execute("PRAGMA database_list").fetchone()["file"]
+        row = conn.execute("SELECT value FROM meta WHERE key='chunks_revision'").fetchone()
+    return (database, int(row["value"]) if row else 0)
 
 
 def invalidate() -> None:
@@ -67,6 +88,7 @@ def invalidate() -> None:
         _cache_key = None
 
 
+@timed('vector_index_load')
 def get_index(*, force: bool = False) -> DenseIndex:
     global _cache, _cache_key
     key = _key()
@@ -84,12 +106,19 @@ def get_index(*, force: bool = False) -> DenseIndex:
             blob = row["vector"]
             if not blob:
                 continue
-            vec = np.frombuffer(blob, dtype=np.float32)
-            if vec.size == 0:
+            try:
+                vec = np.frombuffer(blob, dtype=np.float32)
+            except (ValueError, TypeError):
+                continue
+            if vec.size == 0 or not np.isfinite(vec).all():
                 continue
             ids.append(f"doc:{row['id']}")
             kept.append(row)
             vectors.append(vec)
+        # Mixed embedding generations cannot form one matrix. Keep every row
+        # lexical-searchable rather than letting a partial migration break chat.
+        if vectors and len({vec.size for vec in vectors}) > 1:
+            ids, vectors = [], []
         if vectors:
             matrix = np.vstack(vectors).astype(np.float32)
             # embeddings are already normalized at write time; re-normalize cheaply
@@ -105,6 +134,7 @@ def get_index(*, force: bool = False) -> DenseIndex:
             index.add(matrix)
             faiss_index = index
 
-        _cache = DenseIndex(ids=ids, rows=kept, matrix=matrix, faiss_index=faiss_index)
+        # Lexical consumers need every chunk, including failed/pending embeddings.
+        _cache = DenseIndex(ids=ids, rows=rows, matrix=matrix, faiss_index=faiss_index)
         _cache_key = key
         return _cache

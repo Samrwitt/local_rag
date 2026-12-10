@@ -1,7 +1,7 @@
 """Permission-gated file organization helpers (Advanced access).
 
-Rename is implemented today. Move, copy, create-folder, and arrange share the
-same Advanced access (file_modify) gate. Never deletes.
+Rename, move into folders, and create-folder share the same Advanced access
+(file_modify) gate. Never deletes. Copy remains a next-phase enhancement.
 """
 
 from __future__ import annotations
@@ -13,11 +13,16 @@ from pathlib import Path
 
 from local_rag.permissions import can_modify_files
 from local_rag import store
+from local_rag.path_access import authorized_local_path
+from fastapi import HTTPException
+from local_rag.safe_move import rename_no_replace
 
 _lock = threading.Lock()
 _pending: dict[str, list["RenameOp"]] = {}
+_pending_undo: dict[str, list[str]] = {}
 
 SAFE_NAME = re.compile(r"^[^\\/]+$")
+SAFE_FOLDER = re.compile(r"^[^\\/]+$")
 FILE_EXT = r"pdf|docx?|xlsx?|pptx?|txt|md|jpe?g|png|gif|webp|mp4|mov|mkv|webm|mp3|wav"
 FILENAME_RE = rf"[\w.\- ()[\]]+\.(?:{FILE_EXT})"
 FILENAME_TOKEN = re.compile(rf"(?P<name>{FILENAME_RE})", re.I)
@@ -46,9 +51,13 @@ CONTENT_RULES: list[tuple[re.Pattern[str], str]] = [
 
 @dataclass
 class RenameOp:
+    """File-change op. ``action`` is rename | move | mkdir (name kept for API compat)."""
+
     path: str
     old_name: str
     new_name: str
+    action: str = "rename"
+    dest_dir: str = ""
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -58,6 +67,7 @@ def set_pending(session_id: str | None, ops: list[RenameOp]) -> None:
     sid = session_id or "default"
     with _lock:
         _pending[sid] = list(ops)
+        _pending_undo.pop(sid, None)
 
 
 def get_pending(session_id: str | None) -> list[RenameOp]:
@@ -70,6 +80,7 @@ def clear_pending(session_id: str | None) -> None:
     sid = session_id or "default"
     with _lock:
         _pending.pop(sid, None)
+        _pending_undo.pop(sid, None)
 
 
 def _indexed_files() -> list[dict]:
@@ -210,8 +221,7 @@ def _match_files(query: str, files: list[dict]) -> list[dict]:
 
 def _sanitize_new_name(name: str, old_path: str) -> str | None:
     name = (name or "").strip().strip('"').strip("'")
-    name = name.replace("\\", "").replace("/", "")
-    if not name or not SAFE_NAME.match(name):
+    if not name or not SAFE_NAME.fullmatch(name) or any(ord(c) < 32 for c in name):
         return None
     if "." not in name:
         ext = Path(old_path).suffix
@@ -381,8 +391,119 @@ def looks_like_rename_instruction(query: str) -> bool:
     return False
 
 
+def _resolve_dest_dir(hint: str, *, anchor: Path | None = None) -> Path | None:
+    """Resolve a folder hint to an absolute directory (must exist or be creatable under home)."""
+    raw = (hint or "").strip().strip("\"'")
+    if not raw:
+        return None
+    p = Path(raw).expanduser()
+    if p.is_absolute():
+        return p
+    # Relative to the file's parent, then home, then cwd.
+    candidates: list[Path] = []
+    if anchor is not None:
+        candidates.append(anchor / raw)
+        candidates.append(anchor.parent / raw)
+    candidates.append(Path.home() / raw)
+    candidates.append(Path.cwd() / raw)
+    for c in candidates:
+        if c.is_dir():
+            return c
+    # Prefer creating beside the source file when moving.
+    if anchor is not None:
+        return (anchor / raw).resolve()
+    return (Path.home() / raw).resolve()
+
+
+def _parse_mkdir(query: str) -> list[RenameOp]:
+    m = re.search(
+        r"\b(?:create|make|new)\s+(?:a\s+)?folders?\s+(?:called\s+|named\s+)?[\"']?([^\"'\n,.]+?)[\"']?"
+        r"(?:\s+(?:in|under|inside)\s+[\"']?([^\"'\n]+?)[\"']?)?\s*$",
+        query or "",
+        re.I,
+    )
+    if not m:
+        return []
+    name = m.group(1).strip().strip("\"'")
+    parent_hint = (m.group(2) or "").strip().strip("\"'")
+    if not name or not SAFE_FOLDER.match(name):
+        return []
+    parent = _resolve_dest_dir(parent_hint) if parent_hint else Path.home()
+    if parent is None:
+        return []
+    dest = parent / name
+    return [
+        RenameOp(
+            path=str(parent),
+            old_name=parent.name or str(parent),
+            new_name=name,
+            action="mkdir",
+            dest_dir=str(dest),
+        )
+    ]
+
+
+def _parse_moves(query: str, files: list[dict]) -> list[RenameOp]:
+    q = query or ""
+    m = re.search(
+        rf"(?:move|put|place)\s+(?P<old>{FILENAME_RE})\s+(?:to|into|in)\s+(?:the\s+)?(?P<dest>.+?)(?:\s+folder)?\s*$",
+        q,
+        re.I,
+    )
+    if not m:
+        m = re.search(
+            rf"(?P<old>{FILENAME_RE})\s+(?:to|into)\s+(?:the\s+)?(?P<dest>.+?)(?:\s+folder)?\s*$",
+            q,
+            re.I,
+        )
+    if not m:
+        return []
+    old = m.group("old").strip()
+    dest_hint = m.group("dest").strip().strip("\"'")
+    dest_hint = re.sub(r"\b(folder|directory)\b", "", dest_hint, flags=re.I).strip(" .,")
+    matches = [f for f in files if (f.get("name") or "").lower() == old.lower()]
+    if not matches:
+        matches = [f for f in files if old.lower() in (f.get("name") or "").lower()]
+    if not matches:
+        return []
+    ops: list[RenameOp] = []
+    for f in matches[:20]:
+        src = Path(f["path"])
+        dest_dir = _resolve_dest_dir(dest_hint, anchor=src.parent)
+        if dest_dir is None:
+            continue
+        ops.append(
+            RenameOp(
+                path=str(src),
+                old_name=src.name,
+                new_name=src.name,
+                action="move",
+                dest_dir=str(dest_dir),
+            )
+        )
+    return ops
+
+
 def plan_renames(query: str) -> list[RenameOp]:
+    # Explicit quoted paths support folders and names outside extension lists.
+    explicit = re.fullmatch(r'\s*(rename|move|copy)\s+(?:folder\s+|file\s+)?["\']([^"\']+)["\']\s+(?:to|into|as)\s+["\']([^"\']+)["\']\s*', query, re.I)
+    if explicit:
+        action, old, target = explicit.groups()
+        source = Path(old).expanduser()
+        if source.is_absolute():
+            return [RenameOp(str(source), source.name, target if action.lower() == 'rename' else source.name,
+                             action=action.lower(), dest_dir=target if action.lower() != 'rename' else '')]
     files = _indexed_files()
+    mkdir_ops = _parse_mkdir(query)
+    if mkdir_ops:
+        return mkdir_ops
+    is_copy = bool(re.match(r'\s*copy\b', query, re.I))
+    move_ops = _parse_moves(re.sub(r'^\s*copy\b', 'move', query, flags=re.I) if is_copy else query, files)
+    if move_ops:
+        if is_copy:
+            for op in move_ops:
+                op.action = 'copy'
+        return move_ops
     ops = _parse_explicit_pairs(query, files)
     if ops:
         by_path = {op.path: op for op in ops}
@@ -419,48 +540,27 @@ def _rename_help_tips() -> str:
 
 def apply_renames(ops: list[RenameOp]) -> dict:
     if not can_modify_files():
-        return {
-            "ok": False,
-            "error": "Advanced access is off. Turn on Advanced access first.",
-            "applied": [],
-            "failed": [],
-        }
-    applied = []
-    failed = []
-    for op in ops:
-        src = Path(op.path)
-        if not src.is_file():
-            failed.append({"path": op.path, "error": "File not found"})
-            continue
-        new_name = _sanitize_new_name(op.new_name, op.path)
-        if not new_name:
-            failed.append({"path": op.path, "error": "Invalid new name"})
-            continue
-        dest = src.with_name(new_name)
-        if dest.exists():
-            failed.append({"path": op.path, "error": f"Already exists: {new_name}"})
-            continue
-        try:
-            src.rename(dest)
-        except OSError as exc:
-            failed.append({"path": op.path, "error": str(exc)})
-            continue
-        store.move_file_path(str(src), str(dest), name=new_name)
-        applied.append(
-            {"old_path": str(src), "new_path": str(dest), "old_name": op.old_name, "new_name": new_name}
-        )
-    if applied:
-        try:
-            from local_rag.vector_index import invalidate
+        return {"ok": False, "error": "Advanced access is off. Turn on Advanced access first.", "applied": [], "failed": []}
+    from local_rag.operation_history import execute
+    import uuid
 
-            invalidate()
-        except Exception:
-            pass
-    return {"ok": not failed or bool(applied), "applied": applied, "failed": failed}
+    applied, failed = [], []
+    batch_id = uuid.uuid4().hex
+    for op in ops:
+        try:
+            applied.append(execute(op, batch_id=batch_id))
+        except Exception as exc:
+            failed.append({"path": op.path, "error": str(getattr(exc, "detail", exc)),
+                           'requires_recovery': hasattr(exc, 'operation_id'), 'operation_id': getattr(exc, 'operation_id', None)})
+    return {"ok": bool(applied) or not failed, "applied": applied, "failed": failed}
 
 
 def handle_rename_query(query: str, *, session_id: str | None = None) -> dict:
     """Return an answer payload for rename intents (plan or apply)."""
+    if (query or '').strip().lower() in {'cancel', 'no', 'stop', 'never mind', 'nevermind'}:
+        clear_pending(session_id)
+        return {'intent': 'file_rename', 'answer': 'Cancelled the pending file changes.', 'abstained': False,
+                'sources': [], 'rename_plan': [], 'needs_confirm': False}
     if not can_modify_files():
         return {
             "intent": "needs_file_access",
@@ -477,6 +577,33 @@ def handle_rename_query(query: str, *, session_id: str | None = None) -> dict:
             "needs_confirm": False,
         }
 
+    undo_request = bool(re.fullmatch(r'\s*undo\s+(?:the\s+)?last\s+(?:change|operation|arrangement|rename|move|copy)(?:\s+please)?[.!]?\s*', query, re.I))
+    pending_undo = _pending_undo.get(session_id or 'default')
+    if undo_request or (is_confirm(query) and pending_undo):
+        from local_rag.operation_history import history, undo
+        try:
+            if undo_request:
+                item = next((item for item in history() if item['state'] == 'done'), None)
+                if item is None:
+                    raise ValueError('No completed change is available to undo')
+                items = [item]
+                if 'arrangement' in query.lower() and item.get('batch_id'):
+                    items = [x for x in history() if x['state'] == 'done' and x.get('batch_id') == item['batch_id']]
+                previews = [undo(x['id']) for x in items]
+                clear_pending(session_id)
+                with _lock:
+                    _pending_undo[session_id or 'default'] = [x['id'] for x in items]
+                detail = '\n'.join('Archive the copy in a recovery folder, preserving the original.' if preview['action'] == 'archive_copy' else f"{preview['old_path']} → {preview['new_path']}" for preview in previews)
+                return {'intent': 'file_rename', 'answer': 'Undo preview: ' + detail + '\nSay yes to apply it.',
+                        'needs_confirm': True, 'abstained': False, 'sources': [], 'rename_plan': []}
+            result = [undo(identifier, confirm=True) for identifier in pending_undo]
+            clear_pending(session_id)
+            return {'intent': 'file_rename', 'answer': 'The last change has been undone.', 'rename_result': result,
+                    'needs_confirm': False, 'abstained': False, 'sources': [], 'rename_plan': []}
+        except (ValueError, OSError) as exc:
+            return {'intent': 'file_rename', 'answer': str(exc), 'needs_confirm': False,
+                    'abstained': True, 'sources': [], 'rename_plan': []}
+
     if is_confirm(query):
         pending = get_pending(session_id)
         if not pending:
@@ -492,11 +619,17 @@ def handle_rename_query(query: str, *, session_id: str | None = None) -> dict:
         result = apply_renames(pending)
         clear_pending(session_id)
         if result["applied"]:
-            lines = ["Done — renamed:"]
+            lines = ["Done:"]
             for item in result["applied"]:
-                lines.append(f"• {item['old_name']} → {item['new_name']}")
+                act = item.get("action") or "rename"
+                if act == "mkdir":
+                    lines.append(f"• created folder {item['new_path']}")
+                elif act in {"move", "copy"}:
+                    lines.append(f"• {act}: {item['old_path']} → {item['new_path']}")
+                else:
+                    lines.append(f"• {item['old_name']} → {item['new_name']}")
             if result["failed"]:
-                lines.append("Some could not be renamed:")
+                lines.append("Some could not be applied:")
                 for item in result["failed"]:
                     lines.append(f"• {Path(item['path']).name}: {item['error']}")
             return {
@@ -508,10 +641,10 @@ def handle_rename_query(query: str, *, session_id: str | None = None) -> dict:
                 "needs_confirm": False,
                 "rename_result": result,
             }
-        err = result["failed"][0]["error"] if result["failed"] else "Rename failed"
+        err = result["failed"][0]["error"] if result["failed"] else "File change failed"
         return {
             "intent": "file_rename",
-            "answer": f"Could not rename: {err}",
+            "answer": f"Could not apply changes: {err}",
             "abstained": True,
             "sources": [],
             "rename_plan": [],
@@ -531,9 +664,15 @@ def handle_rename_query(query: str, *, session_id: str | None = None) -> dict:
         }
 
     set_pending(session_id, ops)
-    lines = ["Here’s the planned change for those files:"]
+    lines = ["Here’s the planned change:"]
     for i, op in enumerate(ops[:20], start=1):
-        lines.append(f"{i}. {op.old_name} → {op.new_name}")
+        act = (op.action or "rename").lower()
+        if act == "mkdir":
+            lines.append(f"{i}. create folder {op.dest_dir or op.new_name}")
+        elif act in {"move", "copy"}:
+            lines.append(f"{i}. {act}: {op.path} → {Path(op.dest_dir) / Path(op.path).name}")
+        else:
+            lines.append(f"{i}. {op.path} → {Path(op.path).with_name(op.new_name)}")
     if len(ops) > 20:
         lines.append(f"…and {len(ops) - 20} more")
     lines.append("Say “yes” or press Apply changes to continue.")
@@ -546,7 +685,15 @@ def handle_rename_query(query: str, *, session_id: str | None = None) -> dict:
                 "path": op.path,
                 "name": op.old_name,
                 "kind": None,
-                "text": f"Will become: {op.new_name}",
+                "text": (
+                    f"Create: {op.dest_dir}"
+                    if (op.action or "") == "mkdir"
+                    else (
+                        f"Move to: {op.dest_dir}"
+                        if (op.action or "") == "move"
+                        else f"Will become: {op.new_name}"
+                    )
+                ),
                 "source_type": "document",
                 "match_reasons": ["File change plan"],
             }

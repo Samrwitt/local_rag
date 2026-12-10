@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from local_rag.performance import timed
+
 import json
 import re
 import sqlite3
@@ -63,6 +65,23 @@ def connect() -> sqlite3.Connection:
             roles TEXT,
             vector BLOB
         );
+        CREATE INDEX IF NOT EXISTS idx_files_name_nocase ON files(name COLLATE NOCASE);
+        CREATE INDEX IF NOT EXISTS idx_chunks_path_ordinal ON chunks(path, ordinal);
+        CREATE TRIGGER IF NOT EXISTS chunks_revision_insert AFTER INSERT ON chunks
+        BEGIN
+            INSERT INTO meta(key, value) VALUES ('chunks_revision', '1')
+            ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1;
+        END;
+        CREATE TRIGGER IF NOT EXISTS chunks_revision_update AFTER UPDATE ON chunks
+        BEGIN
+            INSERT INTO meta(key, value) VALUES ('chunks_revision', '1')
+            ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1;
+        END;
+        CREATE TRIGGER IF NOT EXISTS chunks_revision_delete AFTER DELETE ON chunks
+        BEGIN
+            INSERT INTO meta(key, value) VALUES ('chunks_revision', '1')
+            ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1;
+        END;
         CREATE TABLE IF NOT EXISTS relations (
             path_a TEXT NOT NULL,
             path_b TEXT NOT NULL,
@@ -526,6 +545,8 @@ def move_file_path(old_path: str, new_path: str, *, name: str | None = None) -> 
             (new_path, new_name, old_path),
         )
         conn.execute("UPDATE chunks SET path = ? WHERE path = ?", (new_path, old_path))
+        conn.execute('INSERT OR IGNORE INTO chat_files(chat_id,path,attached_at) SELECT chat_id,?,attached_at FROM chat_files WHERE path=?', (new_path, old_path))
+        conn.execute('DELETE FROM chat_files WHERE path=?', (old_path,))
         _fts_delete_path(conn, old_path)
         _fts_insert_chunks(
             conn,
@@ -666,9 +687,10 @@ def _query_terms(query: str) -> set[str]:
     return {term for term in _tokens(query) if term not in STOPWORDS}
 
 
+@timed('legacy_lookup_and_ranking')
 def search(
     query: str,
-    query_vec: np.ndarray,
+    query_vec: np.ndarray | None,
     k: int = 8,
     kind: str | None = None,
     country: str | None = None,
@@ -689,7 +711,7 @@ def search(
     effective_city = city or hints.get("city")
     query_terms = _query_terms(query)
     scored = []
-    qvec = query_vec.astype(np.float32)
+    qvec = query_vec.astype(np.float32) if query_vec is not None else None
     for row in rows:
         if allowed_paths is not None and row["path"] not in allowed_paths:
             continue
@@ -700,10 +722,14 @@ def search(
         if year and not (row["captured_at"] or "").startswith(str(year)):
             continue
         blob = row["vector"]
-        if not blob:
-            continue
-        vector = np.frombuffer(blob, dtype=np.float32)
-        cosine = float(vector @ qvec)
+        cosine = 0.0
+        if blob and qvec is not None:
+            try:
+                vector = np.frombuffer(blob, dtype=np.float32)
+            except (ValueError, TypeError):
+                vector = np.zeros(0, dtype=np.float32)
+            if vector.shape == qvec.shape and np.isfinite(vector).all():
+                cosine = float(vector @ qvec)
         path_name = Path(row["path"]).name.lower()
         path_terms = _tokens(path_name)
         text_terms = _tokens(row["text"])
@@ -793,6 +819,10 @@ def search(
                 if distinctive and (distinctive & terms) and hit["score"] >= 0.55:
                     strong.append(hit)
             hits = strong
+    if qvec is None:
+        # A missing model has no cosine score. Require actual lexical evidence
+        # rather than applying the semantic confidence floor to every result.
+        return [hit for hit in hits if hit["overlap"] >= 0.6][:k]
     return _keep_confident(hits, k=k, query_terms=query_terms)
 
 
@@ -857,6 +887,7 @@ def _fts_query(query: str) -> str:
     return " OR ".join(cleaned[:16])
 
 
+@timed('keyword_database_lookup')
 def fts_search(query: str, k: int = 30, allowed_paths: set[str] | None = None) -> list[dict]:
     """Keyword search over chunk text + filename via FTS5."""
     match = _fts_query(query)

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from local_rag.performance import timed
+
 import os
 import threading
 
@@ -47,6 +49,7 @@ def _load():
             return None, None
 
 
+@timed('reranking')
 def rerank(question: str, candidates: list[dict], text_key: str = "text", top_k: int = 8) -> list[dict]:
     """Score (question, candidate) pairs. Falls back to input order if unavailable."""
     if not candidates:

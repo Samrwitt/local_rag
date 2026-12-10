@@ -23,6 +23,7 @@ DELETE_PATTERNS = (
 )
 
 RENAME_MOVE_PATTERNS = (
+    r"\bundo\s+(?:the\s+)?last\b",
     r"\b(rename|renaming|renamed)\b",
     r"\b(move|moving|moved)\b.{0,40}\b(file|files|folder|folders)\b",
     r"\b(copy|copying|copied|duplicate|duplicating)\b.{0,40}\b(file|files|folder|folders)\b",
@@ -64,6 +65,8 @@ def route(query: str, *, previous_intent: str | None = None) -> RouteResult:
     prepared = prepare_query(raw)
     trip = parse_trip_query(raw)
     text = prepared.normalized
+    if previous_intent in {'file_rename', 'file_action_guided', 'needs_file_access'} and text in {'cancel', 'no', 'stop', 'never mind', 'nevermind'}:
+        return RouteResult(intent='file_rename', question=raw, use_retrieval=False, use_llm=False)
 
     filters: dict = {}
     if trip.get("country"):

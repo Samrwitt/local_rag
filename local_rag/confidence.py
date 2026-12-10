@@ -36,6 +36,9 @@ def score_candidate(candidate: dict, query_lang: str) -> float:
             or 0.0
         )
         conf = 0.45 * dense + 0.25 * min(1.0, legacy) + 0.30 * bm25
+        if candidate.get('explicit_file_scope'):
+            # Confidence in the selected file, not correctness of a factual answer.
+            conf = max(conf, 0.82)
         # Filename/title match is decisive for "passport", "Messi", etc.
         if name_overlap >= 0.7:
             conf = max(conf, 0.78 + 0.2 * name_overlap)

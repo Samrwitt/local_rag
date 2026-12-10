@@ -143,7 +143,6 @@ def resolved_ollama(base_url: str | None = None, model: str | None = None) -> tu
     url = (base_url or data.get("ollama_base_url") or DEFAULT_BASE_URL).strip() or DEFAULT_BASE_URL
     mid = (model or data.get("ollama_model") or DEFAULT_MODEL).strip() or DEFAULT_MODEL
     if not url.endswith("/v1") and not url.endswith("/v1/"):
-        # Keep OpenAI-compatible chat path.
-        if url.rstrip("/").endswith("11434"):
-            url = url.rstrip("/") + "/v1"
+        # Keep OpenAI-compatible chat path for any local Ollama host/port.
+        url = url.rstrip("/") + "/v1"
     return url, mid

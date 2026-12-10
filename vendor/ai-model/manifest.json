@@ -1,0 +1,7 @@
+{
+  "name": "qwen3.5:0.8b",
+  "label": "Qwen3.5 0.8B (bundled)",
+  "size_bytes": 715451264,
+  "quant": "Q4_K_S",
+  "repo": "unsloth/Qwen3.5-0.8B-GGUF"
+}

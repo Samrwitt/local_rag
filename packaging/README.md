@@ -61,13 +61,16 @@ Strangers unzip → double-click `Run-Shelf.command`. Install Ollama once if pro
 
 ## Local AI (required for full answers)
 
-Shelf expects **Ollama** as the built-in answer engine (not optional in the product story).
+Shelf ships a **unified multimodal model** (`qwen3.5:0.8b`) inside the zip — no separate model download for users.
 
-1. Put the Ollama binary in `vendor/ollama/` (`ollama` / `ollama.exe`) for one-click builds, **or** tell clients to install from https://ollama.com/download once.
-2. On launch Shelf starts Ollama if needed and pulls the default chat model the first time.
+1. Put the Ollama binary in `vendor/ollama/` (`ollama` / `ollama.exe`) and the GGUF pack in `vendor/ai-model/` (`model.gguf`, optional `mmproj.gguf`, `Modelfile`).
+   - Local: `scripts/vendor_ollama.sh` + place/reuse GGUFs, then `scripts/vendor_ai_model.sh`
+   - CI: `scripts/ci_vendor_ai_model.py` during Windows / macOS / Linux workflows
+2. On first launch the UI shows **Local AI** progress while Shelf copies/registers the bundled weights offline.
 3. Settings → **Set up / repair AI** re-runs that flow.
-4. Overview / metadata answers stay extractive (no LLM wait). Deep document questions use Ollama.
-5. Cloud Gemini stays under Advanced only — not the default pitch.
+4. Overview / metadata / counts / calc stay extractive (no LLM). Deep document questions use the multimodal model with tools.
+5. Heavyweight models (Florence, GeoCLIP, PaddleOCR, Qwen embed/rerank, etc.) stay available but **off by default**.
+6. Cloud Gemini stays under Advanced only — not the default pitch.
 
 ## Release check
 

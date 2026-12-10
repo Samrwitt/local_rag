@@ -130,7 +130,7 @@ def _try_docling(path: Path, kind: str) -> Extracted | None:
     enrichment = {**enrichment, **structured_enrichment(text)}
     return Extracted(
         kind=kind,
-        text=text[:MAX_TEXT_CHARS],
+        text=text,
         captured_at=captured,
         time_source=source,
         warnings=warnings,
@@ -250,7 +250,7 @@ def _extract_docx(path: Path) -> Extracted:
         line = "".join(parts).strip()
         if line:
             paragraphs.append(line)
-    text = "\n\n".join(paragraphs)[:MAX_TEXT_CHARS]
+    text = "\n\n".join(paragraphs)
     if not text:
         warnings.append("docx had no text")
     captured, source = _date_from_text(text)
@@ -275,15 +275,16 @@ def _extract_pptx(path: Path) -> Extracted:
                 n for n in archive.namelist()
                 if n.startswith("ppt/slides/slide") and n.endswith(".xml")
             )
-            for name in names[:80]:
+            for name in sorted(names, key=lambda n: int(re.search(r"slide(\d+)\.xml$", n).group(1))):
                 root = ET.fromstring(archive.read(name))
                 parts = [node.text or "" for node in root.iter(f"{A_NS}t") if node.text]
                 line = " ".join(part.strip() for part in parts if part and part.strip())
                 if line:
-                    slides.append(f"Slide {len(slides) + 1}: {line}")
+                    slide_number = int(re.search(r"slide(\d+)\.xml$", name).group(1))
+                    slides.append(f"Slide {slide_number}: {line}")
     except (zipfile.BadZipFile, KeyError, OSError, ET.ParseError) as exc:
         return Extracted(kind="pptx", warnings=[f"could not read pptx: {exc}"])
-    text = "\n\n".join(slides)[:MAX_TEXT_CHARS]
+    text = "\n\n".join(slides)
     if not text:
         warnings.append("pptx had no text")
     captured, source = _date_from_text(text)
@@ -299,79 +300,77 @@ def _extract_pptx(path: Path) -> Extracted:
 
 
 def _extract_xlsx(path: Path) -> Extracted:
-    """Extract cell text from XLSX via sharedStrings + sheet XML."""
-    warnings = []
+    """Stream stored cells without materializing empty spreadsheet rectangles."""
+    import posixpath
+    warnings, lines = [], []
     try:
         with zipfile.ZipFile(path) as archive:
-            shared: list[str] = []
-            if "xl/sharedStrings.xml" in archive.namelist():
-                root = ET.fromstring(archive.read("xl/sharedStrings.xml"))
-                for si in root.iter(f"{SS_NS}si"):
-                    texts = [t.text or "" for t in si.iter(f"{SS_NS}t")]
-                    shared.append("".join(texts))
-            rows_out: list[str] = []
-            sheets = sorted(
-                n for n in archive.namelist()
-                if n.startswith("xl/worksheets/sheet") and n.endswith(".xml")
-            )
-            for sheet_name in sheets[:10]:
-                root = ET.fromstring(archive.read(sheet_name))
-                for row in root.iter(f"{SS_NS}row"):
-                    cells = []
-                    for cell in row.iter(f"{SS_NS}c"):
-                        ref = cell.attrib.get("r", "")
-                        value_node = cell.find(f"{SS_NS}v")
-                        if value_node is None or value_node.text is None:
+            book = ET.fromstring(archive.read('xl/workbook.xml'))
+            relations = ET.fromstring(archive.read('xl/_rels/workbook.xml.rels'))
+            targets = {rel.attrib['Id']: rel.attrib.get('Target', '') for rel in relations if rel.attrib.get('TargetMode') != 'External'}
+            shared = []
+            if 'xl/sharedStrings.xml' in archive.namelist():
+                with archive.open('xl/sharedStrings.xml') as stream:
+                    for _, node in ET.iterparse(stream, events=('end',)):
+                        if node.tag == f'{SS_NS}si':
+                            shared.append(''.join(t.text or '' for t in node.iter(f'{SS_NS}t')))
+                            node.clear()
+            date_styles = set()
+            epoch_1904 = book.find(f'{SS_NS}workbookPr')
+            epoch_1904 = epoch_1904 is not None and epoch_1904.attrib.get('date1904') in {'1','true'}
+            if 'xl/styles.xml' in archive.namelist():
+                from openpyxl.styles.numbers import BUILTIN_FORMATS, is_date_format
+                style_root = ET.fromstring(archive.read('xl/styles.xml'))
+                formats = dict(BUILTIN_FORMATS)
+                for fmt in style_root.iter(f'{SS_NS}numFmt'):
+                    formats[int(fmt.attrib['numFmtId'])] = fmt.attrib.get('formatCode','')
+                styles = style_root.find(f'{SS_NS}cellXfs')
+                if styles is not None:
+                    date_styles = {i for i, style in enumerate(styles) if is_date_format(formats.get(int(style.attrib.get('numFmtId',0)), ''))}
+            missing_formulas = 0
+            for sheet in book.iter(f'{SS_NS}sheet'):
+                target = targets.get(sheet.attrib.get(f'{R_NS}id'), '')
+                target = target.lstrip('/') if target.startswith('/') else posixpath.normpath(posixpath.join('xl',target))
+                if not target.startswith('xl/') or target not in archive.namelist():
+                    warnings.append('Worksheet relationship unavailable')
+                    continue
+                with archive.open(target) as stream:
+                    for _, row in ET.iterparse(stream, events=('end',)):
+                        if row.tag != f'{SS_NS}row':
                             continue
-                        raw = value_node.text
-                        if cell.attrib.get("t") == "s":
-                            try:
+                        cells = []
+                        for cell in row.iter(f'{SS_NS}c'):
+                            value_node = cell.find(f'{SS_NS}v')
+                            raw = value_node.text if value_node is not None else None
+                            kind = cell.attrib.get('t')
+                            if kind == 'inlineStr':
+                                raw = ''.join(t.text or '' for t in cell.iter(f'{SS_NS}t'))
+                            elif raw is not None and kind == 's':
                                 raw = shared[int(raw)]
-                            except (ValueError, IndexError):
-                                pass
-                        cells.append(f"{ref}:{raw}" if ref else raw)
-                    if cells:
-                        rows_out.append(" | ".join(cells))
-                    if len(rows_out) >= 400:
-                        break
-                if len(rows_out) >= 400:
-                    break
-    except (zipfile.BadZipFile, KeyError, OSError, ET.ParseError) as exc:
-        return Extracted(kind="xlsx", warnings=[f"could not read xlsx: {exc}"])
-    text = "\n".join(rows_out)[:MAX_TEXT_CHARS]
+                            elif raw is not None and kind == 'b':
+                                raw = 'TRUE' if raw == '1' else 'FALSE'
+                            elif raw is not None and kind in {None, 'n'} and int(cell.attrib.get('s',0)) in date_styles:
+                                from openpyxl.utils.datetime import from_excel, MAC_EPOCH, WINDOWS_EPOCH
+                                raw = from_excel(float(raw), MAC_EPOCH if epoch_1904 else WINDOWS_EPOCH).isoformat()
+                            if raw is None:
+                                missing_formulas += int(cell.find(f'{SS_NS}f') is not None)
+                                continue
+                            cells.append(f"{cell.attrib.get('r','?')}:{raw}")
+                        if cells:
+                            lines.append(f"Sheet {sheet.attrib.get('name','?')}: " + ' | '.join(cells))
+                        row.clear()
+            if missing_formulas:
+                warnings.append(f'{missing_formulas} formula cells have no stored result; recalculation is unavailable')
+    except Exception as exc:
+        return Extracted(kind='xlsx', warnings=[f'could not read xlsx: {exc}'])
+    text = '\n'.join(lines)
     if not text:
-        warnings.append("xlsx had no cells")
-    # Lightweight numeric summary for totals/averages questions (no Pandas required).
-    numbers: list[float] = []
-    for line in rows_out:
-        for piece in re.findall(r"(?<=:)(-?\d+(?:\.\d+)?)\b|(?<=\|\s)(-?\d+(?:\.\d+)?)\b", line):
-            raw = piece[0] or piece[1]
-            try:
-                numbers.append(float(raw))
-            except ValueError:
-                continue
-    sheet_stats = None
-    if numbers:
-        sheet_stats = {
-            "numeric_count": len(numbers),
-            "numeric_sum": round(sum(numbers), 4),
-            "numeric_avg": round(sum(numbers) / len(numbers), 4),
-            "numeric_min": round(min(numbers), 4),
-            "numeric_max": round(max(numbers), 4),
-            "precision": "cell_values_parsed",
-        }
+        warnings.append('xlsx had no readable cached cell values')
     captured, source = _date_from_text(text)
     if captured is None:
         captured, source = _time_from_mtime(path)
-    enrichment = {"spreadsheet": sheet_stats} if sheet_stats else {}
-    return Extracted(
-        kind="xlsx",
-        text=text,
-        captured_at=captured,
-        time_source=source,
-        warnings=warnings,
-        enrichment=enrichment,
-    )
+    return Extracted(kind='xlsx', text=text, captured_at=captured, time_source=source, warnings=warnings,
+                     enrichment={'spreadsheet': {'coverage': 'all sheets; stored cell values; formulas are not recalculated'}})
 
 
 def _extract_pdf(path: Path) -> Extracted:
@@ -425,7 +424,7 @@ def _extract_pdf(path: Path) -> Extracted:
     enrichment = {"extraction_quality": quality, **structured_enrichment(text)}
     return Extracted(
         kind="pdf",
-        text=text[:MAX_TEXT_CHARS],
+        text=text,
         captured_at=captured,
         time_source=source,
         warnings=warnings,

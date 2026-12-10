@@ -31,7 +31,7 @@ def _category_for(kind: str | None) -> str:
     return "other"
 
 
-def _enrichment_from_extracted(extracted) -> dict:
+def _enrichment_from_extracted(extracted, path=None) -> dict:
     """Normalize enrichment to extracted-vs-inferred AttributeEvidence maps."""
     existing = dict(extracted.enrichment or {})
     attrs = []
@@ -87,7 +87,8 @@ def _enrichment_from_extracted(extracted) -> dict:
         elif key == "raw" and isinstance(value, dict):
             packed["raw"] = value
     packed["_category"] = _category_for(extracted.kind)
-    packed["_extractor_rev"] = EXTRACTOR_REV
+    from local_rag.ops.limits import extraction_revision
+    packed["_extractor_rev"] = extraction_revision(path) if path is not None else EXTRACTOR_REV
     packed["_model"] = MODEL_ID
     packed["_provenance"] = {
         "time_source": extracted.time_source,
@@ -117,7 +118,7 @@ def process(path: Path | str) -> FileRecord:
         )
 
     extracted = extract(path)
-    enrichment = _enrichment_from_extracted(extracted)
+    enrichment = _enrichment_from_extracted(extracted, path)
     # Structured fields for documents / OCR text (money, dates, contacts).
     if extracted.kind in {"pdf", "docx", "pptx", "xlsx", "text", "image"} and extracted.text:
         try:

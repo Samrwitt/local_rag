@@ -36,5 +36,18 @@ models/**/*.h5
 vendor/ollama/ollama
 vendor/ollama/ollama.exe
 vendor/ollama/**/*.dll
+vendor/ollama/lib/
+vendor/ollama-new/
+# Bundled multimodal GGUF (built by scripts/vendor_ai_model.sh — too large for git)
+vendor/ai-model/**/*.gguf
+vendor/ai-model/_hf/
 # User Gemini key / prefs (also live under ~/.config/shelf/)
 .shelf-user/
+
+# Local Ollama runtimes
+/vendor/ollama/
+/vendor/ollama-new/
+
+# Local Ollama runtimes
+/vendor/ollama/
+/vendor/ollama-new/

@@ -37,6 +37,11 @@ if (onnx / "model.onnx").is_file() or (onnx / "model.int8.onnx").is_file():
 elif (legacy / "config.json").is_file():
     datas.append((str(legacy), "models/all-MiniLM-L6-v2"))
 
+# Bundled multimodal AI (GGUF + Modelfile) — installed offline on first run.
+ai_model = ROOT / "vendor" / "ai-model"
+if (ai_model / "model.gguf").is_file():
+    datas.append((str(ai_model), "vendor/ai-model"))
+
 hiddenimports = list(collect_submodules("local_rag"))
 binaries = []
 for pkg in ("uvicorn", "fastapi", "starlette", "onnxruntime", "tokenizers", "PIL", "numpy"):

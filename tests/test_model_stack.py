@@ -53,7 +53,10 @@ class ModelStackTests(unittest.TestCase):
     def test_ollama_default_model(self):
         from local_rag.ollama import DEFAULT_MODEL
 
-        self.assertEqual(DEFAULT_MODEL, "qwen3:4b-instruct")
+        from local_rag.local_ai import selected_model
+
+        self.assertEqual(DEFAULT_MODEL, selected_model())
+        self.assertEqual(DEFAULT_MODEL, "qwen3.5:0.8b")
 
     def test_fast_index_defaults_on_medium_ram(self):
         import os

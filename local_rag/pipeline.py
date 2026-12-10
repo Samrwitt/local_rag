@@ -63,7 +63,8 @@ def fingerprint(path: Path) -> str:
         ch = sample_content_hash(path)
     except OSError:
         ch = "unreadable"
-    return f"{stat.st_size}:{stat.st_mtime_ns}:{MODEL_ID}:{EXTRACTOR_REV}:{ch[:16]}"
+    from local_rag.ops.limits import extraction_revision
+    return f"{stat.st_size}:{stat.st_mtime_ns}:{MODEL_ID}:{extraction_revision(path)}:{ch[:16]}"
 
 
 def crawl(root: Path, max_files: int | None = None) -> list[Path]:

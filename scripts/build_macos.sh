@@ -59,6 +59,18 @@ else
   echo "Warning: vendor/ollama/ollama missing — Mac users install Ollama once from ollama.com."
 fi
 
+# Bundle multimodal model (same weights on every OS).
+if [[ -f "$ROOT/vendor/ai-model/model.gguf" ]]; then
+  mkdir -p "$APP/vendor/ai-model"
+  cp -a "$ROOT/vendor/ai-model/model.gguf" "$APP/vendor/ai-model/"
+  [[ -f "$ROOT/vendor/ai-model/mmproj.gguf" ]] && cp -a "$ROOT/vendor/ai-model/mmproj.gguf" "$APP/vendor/ai-model/"
+  [[ -f "$ROOT/vendor/ai-model/Modelfile" ]] && cp -a "$ROOT/vendor/ai-model/Modelfile" "$APP/vendor/ai-model/"
+  [[ -f "$ROOT/vendor/ai-model/manifest.json" ]] && cp -a "$ROOT/vendor/ai-model/manifest.json" "$APP/vendor/ai-model/"
+  echo "Bundled AI model → $APP/vendor/ai-model ($(du -sh "$APP/vendor/ai-model" | awk '{print $1}'))"
+else
+  echo "Warning: vendor/ai-model/model.gguf missing — CI should vendor before packaging."
+fi
+
 # Double-clickable launcher for Finder.
 cat > "$APP/Run-Shelf.command" <<'EOF'
 #!/bin/bash

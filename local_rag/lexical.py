@@ -62,7 +62,7 @@ class BM25Index:
             # Character n-gram Jaccard for misspellings / Amharic variation.
             if q_ng and self._ngram_sets[idx]:
                 inter = len(q_ng & self._ngram_sets[idx])
-                union = len(q_ng | self._ngram_sets[idx])
+                union = len(q_ng) + len(self._ngram_sets[idx]) - inter
                 score += 0.35 * (inter / union if union else 0.0)
             # Exact phrase bump
             blob = " ".join(toks)

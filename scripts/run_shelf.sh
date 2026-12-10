@@ -92,6 +92,39 @@ bootstrap() {
     log "Local AI: install Ollama from https://ollama.com/download (required for full answers)."
   fi
 
+  # Prefer vendor Ollama ≥0.40 for Qwen3.5. If an older system daemon owns
+  # :11434, run the vendor binary on :11435 instead.
+  if [[ -x "$ROOT/vendor/ollama/ollama" ]]; then
+    VEND_VER="$("$ROOT/vendor/ollama/ollama" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 || true)"
+    SYS_VER="$(curl -fsS --max-time 1 http://127.0.0.1:11434/api/version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 || true)"
+    NEED_NEW=0
+    if [[ -n "$VEND_VER" ]]; then
+      # Use vendor host when system is missing or older than 0.40.
+      if [[ -z "$SYS_VER" ]]; then
+        NEED_NEW=1
+      else
+        SYS_MAJOR="${SYS_VER%%.*}"
+        SYS_MINOR="$(echo "$SYS_VER" | cut -d. -f2)"
+        if [[ "$SYS_MAJOR" -lt 0 ]] || { [[ "$SYS_MAJOR" -eq 0 ]] && [[ "${SYS_MINOR:-0}" -lt 40 ]]; }; then
+          NEED_NEW=1
+        fi
+      fi
+    fi
+    if [[ "$NEED_NEW" -eq 1 ]]; then
+      export SHELF_OLLAMA_HOST="${SHELF_OLLAMA_HOST:-127.0.0.1:11435}"
+      export OLLAMA_HOST="$SHELF_OLLAMA_HOST"
+      if ! curl -fsS --max-time 1 "http://${SHELF_OLLAMA_HOST}/api/version" >/dev/null 2>&1; then
+        log "Starting vendor Ollama $VEND_VER on $SHELF_OLLAMA_HOST…"
+        mkdir -p "$ROOT/data"
+        nohup env OLLAMA_HOST="$SHELF_OLLAMA_HOST" \
+          LD_LIBRARY_PATH="$ROOT/vendor/ollama/lib/ollama:${LD_LIBRARY_PATH:-}" \
+          "$ROOT/vendor/ollama/ollama" serve >>"$ROOT/data/ollama-serve.log" 2>&1 &
+        sleep 2
+      fi
+      log "Local AI host: $SHELF_OLLAMA_HOST (Qwen3.5-capable)"
+    fi
+  fi
+
   echo "$py"
 }
 

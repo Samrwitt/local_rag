@@ -15,8 +15,9 @@ Benchmark on actual target hardware and real English/Amharic files. Verify model
 | Optional visual QA | Qwen3-VL 2B | https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct | **Deferred** |
 | Text embeddings | MiniLM ONNX (default); Qwen3-Embedding-0.6B opt-in | sentence-transformers MiniLM / Qwen HF | **Verified**; bench prefers MiniLM on 7.5 GiB (`SHELF_USE_QWEN_EMBED=1` for Qwen) |
 | Reranking | Qwen3-Reranker-0.6B | https://huggingface.co/Qwen/Qwen3-Reranker-0.6B | **Verified** (CausalLM yes/no) |
-| Local LLM | Qwen3-4B-Instruct | Ollama `qwen3:4b-instruct` Q4_K_M | **Verified**; default model |
-| Local runtime | llama.cpp / Ollama | https://github.com/ggml-org/llama.cpp | Ollama in use |
+| Local multimodal LLM | Qwen3.5-0.8B | Ollama `qwen3.5:0.8b` (bundled GGUF) | **Selected default**; vision+tools; thinking off |
+| Local LLM (legacy) | Qwen3-4B-Instruct | Ollama `qwen3:4b-instruct` | Retained; opt-in |
+| Local runtime | Ollama ≥0.40 | https://ollama.com | Vendor binary; system 0.22 fallback on :11434 |
 | Query normalization | SymSpell, RapidFuzz, dateparser, spaCy/custom rules, Pydantic | — | RapidFuzz via OCR stack; preprocess rules |
 | Storage/search | SQLite, FTS5, R*Tree, vector index | https://www.sqlite.org/fts5.html | Present |
 | Calculations | Python, Pandas, SQL, OpenPyXL | — | Lightweight numeric path; Pandas available via Docling |

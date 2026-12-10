@@ -67,48 +67,22 @@ class DocumentOcrTests(unittest.TestCase):
         # Registry-quality: process never raises; warnings ok for corrupt/locked.
         self.assertIsInstance(record.warnings, list)
 
-    def test_xlsx_numeric_summary(self):
+    def test_xlsx_cell_values_and_coverage(self):
+        from openpyxl import Workbook
         from local_rag.extract import _extract_xlsx
-        import zipfile
-        from xml.etree import ElementTree as ET
-
-        # Minimal XLSX with shared string + numeric cells.
-        path = self.tmp / "totals.xlsx"
-        ss_ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
-        shared = ET.Element(f"{ss_ns}sst")
-        si = ET.SubElement(shared, f"{ss_ns}si")
-        ET.SubElement(si, f"{ss_ns}t").text = "Amount"
-        sheet = ET.Element(f"{ss_ns}worksheet")
-        sheet_data = ET.SubElement(sheet, f"{ss_ns}sheetData")
-        row1 = ET.SubElement(sheet_data, f"{ss_ns}row", r="1")
-        c1 = ET.SubElement(row1, f"{ss_ns}c", r="A1", t="s")
-        ET.SubElement(c1, f"{ss_ns}v").text = "0"
-        row2 = ET.SubElement(sheet_data, f"{ss_ns}row", r="2")
-        c2 = ET.SubElement(row2, f"{ss_ns}c", r="A2")
-        ET.SubElement(c2, f"{ss_ns}v").text = "10"
-        row3 = ET.SubElement(sheet_data, f"{ss_ns}row", r="3")
-        c3 = ET.SubElement(row3, f"{ss_ns}c", r="A3")
-        ET.SubElement(c3, f"{ss_ns}v").text = "32.5"
-        content_types = (
-            '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
-            '<Default Extension="xml" ContentType="application/xml"/>'
-            '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
-            "</Types>"
-        )
-        with zipfile.ZipFile(path, "w") as zf:
-            zf.writestr("[Content_Types].xml", content_types)
-            zf.writestr("xl/sharedStrings.xml", ET.tostring(shared, encoding="unicode"))
-            zf.writestr("xl/worksheets/sheet1.xml", ET.tostring(sheet, encoding="unicode"))
-            zf.writestr(
-                "xl/workbook.xml",
-                '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
-                "<sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
-            )
+        path = self.tmp / "values.xlsx"
+        book = Workbook()
+        book.active.append(["Amount"])
+        book.active.append([10])
+        book.active.append([32.5])
+        book.save(path)
+        book.close()
         result = _extract_xlsx(path)
         self.assertEqual(result.kind, "xlsx")
-        stats = (result.enrichment or {}).get("spreadsheet") or {}
-        self.assertEqual(stats.get("numeric_count"), 2)
-        self.assertAlmostEqual(float(stats.get("numeric_sum") or 0), 42.5)
+        self.assertIn("A2:10", result.text)
+        self.assertIn("A3:32.5", result.text)
+        self.assertIn("all sheets", result.enrichment["spreadsheet"]["coverage"])
+        self.assertNotIn("numeric_sum", result.enrichment["spreadsheet"])
 
 
 if __name__ == "__main__":

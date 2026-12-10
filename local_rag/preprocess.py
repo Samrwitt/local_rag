@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from local_rag.performance import timed
+
 import json
 import re
 import unicodedata
@@ -154,6 +156,7 @@ def correct_spelling(tokens: list[str]) -> tuple[list[str], list[str]]:
     return corrected, notes
 
 
+@timed('question_interpretation')
 def prepare_query(question: str, intent_hints: list[str] | None = None) -> PreparedQuery:
     raw = (question or "").strip()
     normalized = normalize_text(raw)

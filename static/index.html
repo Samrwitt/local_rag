@@ -4,9 +4,6 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Shelf</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet" />
   <style>
     :root, [data-theme="light"] {
       --bg: #f5f6f0;
@@ -1234,6 +1231,19 @@
         </div>
       </div>
 
+      <div class="first-run-step" id="fr-ai-setup" hidden>
+        <p class="first-run-brand" style="font-size:clamp(2.2rem,6vw,3rem)">Local AI</p>
+        <p class="first-run-lead" id="fr-ai-lead">Preparing the on-device assistant…</p>
+        <p class="first-run-sub" id="fr-ai-sub">
+          The model ships inside Shelf — no separate download. You can keep browsing while this finishes.
+        </p>
+        <div class="bar" aria-hidden="true"><i id="fr-ai-progress-bar"></i></div>
+        <p class="hint" id="fr-ai-msg">Starting…</p>
+        <div class="first-run-actions" style="margin-top:18px">
+          <button class="btn" type="button" id="fr-ai-continue">Continue while it installs</button>
+        </div>
+      </div>
+
       <div class="first-run-step" id="fr-indexing" hidden>
         <p class="first-run-brand" style="font-size:clamp(2.2rem,6vw,3rem)">Indexing</p>
         <p class="first-run-lead" id="fr-index-lead">Looking through your personal folders…</p>
@@ -1437,6 +1447,8 @@
           <button class="btn primary" type="button" id="enable-advanced-btn">Turn on Advanced access…</button>
           <button class="btn" type="button" id="revoke-access-btn" hidden>Turn off Advanced access</button>
           <p class="hint" id="access-status">Advanced access is off.</p>
+          <button class="btn" type="button" id="operation-history-btn">File change history and undo</button>
+          <div id="operation-history" aria-live="polite"></div>
         </div>
         <div class="row" style="margin-top:12px">
           <button class="btn danger" type="button" id="clear-btn">Clear Shelf list</button>
@@ -2724,10 +2736,52 @@
     }
 
     function showFirstRunStep(id) {
-      ["fr-welcome", "fr-indexing", "fr-ready"].forEach(stepId => {
+      ["fr-welcome", "fr-ai-setup", "fr-indexing", "fr-ready"].forEach(stepId => {
         const el = document.querySelector(`#${stepId}`);
         if (el) el.hidden = stepId !== id;
       });
+    }
+
+    let aiSetupPoll = null;
+    function updateAiSetupUi(setup) {
+      const bar = document.querySelector("#fr-ai-progress-bar");
+      const msg = document.querySelector("#fr-ai-msg");
+      const lead = document.querySelector("#fr-ai-lead");
+      const pct = Math.max(0, Math.min(100, Number(setup?.percent || 0)));
+      if (bar) bar.style.width = `${pct}%`;
+      if (msg) {
+        msg.textContent = setup?.message
+          || (setup?.phase === "ready" ? "Local AI is ready." : "Preparing local AI…");
+      }
+      if (lead && setup?.phase === "ready") lead.textContent = "Local AI is ready on this computer.";
+      if (lead && setup?.phase === "error") lead.textContent = "Local AI needs a moment — chat still works for search.";
+    }
+
+    async function pollAiSetup() {
+      try {
+        const res = await fetch("/api/ai/status");
+        const data = await res.json();
+        const setup = data.setup || {};
+        updateAiSetupUi(setup);
+        if (setup.phase === "ready" || setup.phase === "error" || setup.phase === "missing") {
+          if (aiSetupPoll) {
+            clearInterval(aiSetupPoll);
+            aiSetupPoll = null;
+          }
+          if (setup.phase === "ready") {
+            setTimeout(() => showFirstRunStep("fr-welcome"), 600);
+          }
+        }
+      } catch (_) { /* keep polling */ }
+    }
+
+    async function startAiSetupStep() {
+      showFirstRunStep("fr-ai-setup");
+      updateAiSetupUi({ percent: 2, message: "Starting local AI install…", phase: "copying" });
+      await fetch("/api/ai/setup", { method: "POST" }).catch(() => ({}));
+      if (aiSetupPoll) clearInterval(aiSetupPoll);
+      aiSetupPoll = setInterval(pollAiSetup, 800);
+      pollAiSetup();
     }
 
     function openFirstRun() {
@@ -2737,7 +2791,8 @@
       document.body.classList.remove("chat-unlocked");
       const gate = document.querySelector("#first-run");
       if (gate) gate.hidden = false;
-      showFirstRunStep("fr-welcome");
+      // Install bundled local AI with visible progress before indexing.
+      startAiSetupStep();
     }
 
     async function finishFirstRun({ indexed = false } = {}) {
@@ -3062,7 +3117,10 @@
           const applied = data.applied || [];
           const failed = data.failed || [];
           const lines = applied.length ? ["Done — these changes were applied:"] : ["Nothing was changed."];
-          applied.forEach(item => lines.push(`• ${item.old_name} → ${item.new_name}`));
+          if (failed.some(item => item.requires_recovery)) {
+            lines[0] = "Some changes may already be on disk. Review File change history before retrying.";
+          }
+          applied.forEach(item => lines.push(`• ${item.action || "rename"}: ${item.old_path} → ${item.new_path}`));
           if (failed.length) {
             lines.push("Could not apply:");
             failed.forEach(item => lines.push(`• ${item.error}`));
@@ -3076,7 +3134,10 @@
         };
       }
       if (cancelBtn) {
-        cancelBtn.onclick = () => {
+        cancelBtn.onclick = async () => {
+          const response = await fetch("/api/files/cancel", {method: "POST", headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({session_id: ensureSession()})});
+          if (!response.ok) { toast("Could not cancel the pending plan"); return; }
           state.renamePlan = [];
           els.answer.textContent = "Okay — cancelled. No files or folders were changed.";
           els.sources.innerHTML = "";
@@ -3084,6 +3145,41 @@
         };
       }
     }
+
+    document.querySelector("#operation-history-btn").onclick = async () => {
+      const panel = document.querySelector("#operation-history");
+      panel.textContent = "Loading file changes…";
+      const response = await fetch("/api/files/history");
+      if (!response.ok) { panel.textContent = "Could not load file changes."; return; }
+      const data = await response.json();
+      panel.textContent = "";
+      if (!(data.operations || []).length) panel.textContent = "No file changes recorded yet.";
+      for (const operation of data.operations || []) {
+        const row = document.createElement("p");
+        row.textContent = `${operation.action}: ${operation.old_path} → ${operation.new_path} (${operation.state}) `;
+        if (["done", "undo_preview"].includes(operation.state)) {
+          const button = document.createElement("button"); button.className = "btn"; button.textContent = "Review undo";
+          button.onclick = async () => {
+            const send = (confirm) => fetch("/api/files/undo", {method: "POST", headers: {"Content-Type": "application/json"},
+              body: JSON.stringify({operation_id: operation.id, confirm})});
+            const response = await send(false); const preview = await response.json();
+            if (!response.ok) { toast(preview.detail || "Undo is unavailable"); return; }
+            const detail = preview.action === "archive_copy" ? "Move the copied item into a recovery folder; preserve the original." : `${preview.old_path} → ${preview.new_path}`;
+            if (!window.confirm(`Apply this undo?\n${detail}`)) return;
+            const applied = await send(true); const result = await applied.json();
+            toast(applied.ok ? "Undo completed" : (result.detail || "Undo failed"));
+            document.querySelector("#operation-history-btn").click();
+          }; row.appendChild(button);
+        }
+        panel.appendChild(row);
+      }
+      const recover = document.createElement("button"); recover.className = "btn"; recover.textContent = "Check interrupted changes";
+      recover.onclick = async () => {
+        const response = await fetch("/api/files/recover", {method: "POST"});
+        toast(response.ok ? "Recovery check finished; review each change’s status" : "Recovery check failed");
+        document.querySelector("#operation-history-btn").click();
+      }; panel.appendChild(recover);
+    };
 
     document.querySelector("#enable-advanced-btn").onclick = () => {
       openAdvancedAccessModal({ resumeAsk: false });
@@ -3196,6 +3292,10 @@
     document.querySelector("#fr-index-pc").onclick = () => startFirstRunIndex();
     document.querySelector("#fr-skip").onclick = () => finishFirstRun({ indexed: false });
     document.querySelector("#fr-start-chat").onclick = () => finishFirstRun({ indexed: state.onboardingIndexed });
+    const frAiContinue = document.querySelector("#fr-ai-continue");
+    if (frAiContinue) {
+      frAiContinue.onclick = () => showFirstRunStep("fr-welcome");
+    }
     document.querySelector("#fr-pause").onclick = async () => {
       await fetch("/api/index/pause", { method: "POST" });
       pollJob();

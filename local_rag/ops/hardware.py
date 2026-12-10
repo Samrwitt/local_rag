@@ -75,18 +75,36 @@ def apply_env_defaults() -> dict:
         "SHELF_EMBED_BATCH": str(rec["embed_batch"]),
         "SHELF_PROCESS_BATCH": str(rec["process_batch"]),
     }
-    # Fast defaults for this class of machine unless the user already set flags.
+    # Unified multimodal architecture (Qwen3.5 via Ollama): disable separate
+    # heavyweight models by default. Keep MiniLM/FTS/Tesseract/native parsers.
+    # Integrations remain installable via SHELF_ENABLE_*=1 — not deleted.
+    unified = {
+        "SHELF_ENABLE_FLORENCE": "0",
+        "SHELF_ENABLE_GEOCLIP": "0",
+        "SHELF_ENABLE_CLIP": "0",
+        "SHELF_ENABLE_PADDLEOCR": "0",
+        "SHELF_ENABLE_QWEN_EMBED": "0",
+        "SHELF_USE_QWEN_EMBED": "0",
+        "SHELF_ENABLE_QWEN_RERANK": "0",
+        "LOCAL_RAG_ENABLE_RERANKER": "0",
+        "SHELF_ENABLE_QWEN_VL": "0",
+        # SigLIP: sole optional visual embedder — off until large photo search needs it.
+        "SHELF_ENABLE_SIGLIP": "0",
+        "SHELF_LOCAL_AI_THINKING": "0",
+        "SHELF_LLM_NUM_CTX": "1536",
+        "SHELF_LLM_MAX_TOKENS": "256",
+        "SHELF_LOCAL_AI_MODEL": "qwen3.5:0.8b",
+        # Interactive path: Tesseract/Rapid OCR only; never Florence/vision LLM by default.
+        "SHELF_ENABLE_RAPIDOCR": "1",
+    }
     if info.get("profile") in {"low", "medium"}:
-        mapping.update(
+        unified.update(
             {
                 "SHELF_FAST_INDEX": "1",
-                "SHELF_ENABLE_FLORENCE": "0",
-                "SHELF_ENABLE_GEOCLIP": "0",
-                "SHELF_ENABLE_CLIP": "0",
-                "SHELF_ENABLE_PADDLEOCR": "0",
                 "SHELF_DOCLING_OCR": "0",
             }
         )
+    mapping.update(unified)
     applied = {}
     for key, value in mapping.items():
         if os.environ.get(key) is None:

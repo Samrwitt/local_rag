@@ -56,7 +56,8 @@ def download_if_needed() -> tuple[bool, str]:
 
 
 def siglip_available() -> bool:
-    if os.environ.get("SHELF_ENABLE_SIGLIP", "1") != "1":
+    # Off by default in unified multimodal architecture; opt in for large photo search.
+    if os.environ.get("SHELF_ENABLE_SIGLIP", "0") != "1":
         return False
     try:
         from transformers import AutoConfig

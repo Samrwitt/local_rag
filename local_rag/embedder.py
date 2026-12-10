@@ -6,6 +6,8 @@ L2-normalize vectors as the old torch path, so existing indexes stay valid.
 
 from __future__ import annotations
 
+from local_rag.performance import timed
+
 import json
 import os
 import threading
@@ -178,6 +180,7 @@ def embed_texts(texts: list[str], batch_size: int = 32) -> np.ndarray:
     return np.concatenate(vectors, axis=0)
 
 
+@timed('query_embedding')
 def embed_query(text: str) -> np.ndarray:
     key = (text or "").strip()
     cached = _query_cache.get(key)

@@ -13,6 +13,8 @@ Stages:
 
 from __future__ import annotations
 
+from local_rag.performance import timed
+
 import re
 from pathlib import Path
 
@@ -188,6 +190,7 @@ from local_rag.settings import (
 )
 
 
+@timed('document_retrieval')
 def _doc_candidates(
     question: str,
     prepared,
@@ -211,6 +214,34 @@ def _doc_candidates(
     legacy_ranking: list[tuple[str, float]] = []
     fts_ranking: list[tuple[str, float]] = []
     hints = trip_hints or {}
+    from local_rag.question_intent import classify_question
+    selected_single_file = allowed_paths is not None and len(allowed_paths) == 1 and classify_question(question).needs_content
+
+    exact = re.fullmatch(r'''\s*(?:(?:please\s+)?(?:find|open|locate|show(?: me)?|where is)\s+(?:my\s+)?)?["']?([^"'/\\\n]+\.[A-Za-z0-9]{1,8})["']?[?!.]?\s*''', question, re.I)
+    if exact:
+        clauses = ['f.name = ? COLLATE NOCASE', "COALESCE(f.status,'active') != 'missing'"]
+        params = [exact[1].strip()]
+        if allowed_paths is not None:
+            import json
+            clauses.append('f.path IN (SELECT value FROM json_each(?))')
+            params.append(json.dumps(sorted(allowed_paths)))
+        for field in ('country', 'city'):
+            if hints.get(field):
+                clauses.append(f'f.{field} = ? COLLATE NOCASE')
+                params.append(hints[field])
+        if hints.get('year'):
+            clauses.append('f.captured_at LIKE ?')
+            params.append(str(hints['year']) + '%')
+        with store.connect() as conn:
+            exact_rows = conn.execute('SELECT f.*, c.id AS chunk_id, c.text AS chunk_text FROM files f LEFT JOIN chunks c ON c.path=f.path AND c.ordinal=0 WHERE ' + ' AND '.join(clauses), params).fetchall()
+        for row in exact_rows:
+            doc_id = f"doc:{row['chunk_id']}" if row['chunk_id'] is not None else 'file:' + row['path']
+            meta_by_id[doc_id] = {**dict(row), 'id': doc_id, 'ordinal': 0, 'text': row['chunk_text'] or row['preview'] or row['name'],
+                                  'question': row['name'], 'source_type': 'document', 'source_id': row['path'],
+                                  'legacy_score': 1.0, 'title_match': 1.0, 'name_overlap': 1.0, 'dense_score': 0.0}
+            legacy_ranking.append((doc_id, 1.0))
+        if legacy_ranking:
+            return dense_ranking, lexical_ranking, legacy_ranking, fts_ranking, meta_by_id
 
     index = get_index()
     rows = index.rows
@@ -219,14 +250,19 @@ def _doc_candidates(
     if not rows:
         return dense_ranking, lexical_ranking, legacy_ranking, fts_ranking, meta_by_id
 
-    qvec = embed_query(prepared.normalized or question).astype(np.float32)
+    # Optional semantic retrieval must never gate filename, BM25 or FTS search.
+    qvec = None
+    dense_hits = {}
+    try:
+        qvec = embed_query(prepared.normalized or question).astype(np.float32)
+        dense_hits = dict(index.scores(qvec))
+    except Exception:
+        qvec = None
     query_blob = prepared.normalized or question
     query_terms = _title_query_terms(query_blob)
     # Batch dense similarity (FAISS when installed and corpus is large enough).
-    dense_hits = {doc_id: score for doc_id, score in index.scores(qvec)}
     dense_scored = []
     name_scored = []
-    lex_docs = []
     for row in rows:
         doc_id = f"doc:{row['id']}"
         text = row["text"] or ""
@@ -250,6 +286,9 @@ def _doc_candidates(
             "lang": prepared.language,
         }
         meta_by_id[doc_id] = meta
+        if selected_single_file:
+            meta['explicit_file_scope'] = True
+            legacy_ranking.append((doc_id, 1.0))
         # Filename/title is a first-class signal (passport.jpg for "passport").
         name_overlap = title_match_score(query_blob, name)
         meta["name_overlap"] = name_overlap
@@ -278,7 +317,6 @@ def _doc_candidates(
         if name_overlap >= 0.55 and row["ordinal"] == 0:
             name_scored.append((doc_id, name_overlap))
             meta["legacy_score"] = max(float(meta.get("legacy_score") or 0.0), 0.65 + 0.35 * name_overlap)
-        lex_docs.append(LexDoc(doc_id=doc_id, text=f"{name}\n{text}", meta=meta))
 
     # CLIP visual boost for image chunks when the query is photo-ish.
     _apply_clip_boost(question, prepared, meta_by_id, dense_scored)
@@ -287,8 +325,7 @@ def _doc_candidates(
     dense_ranking = dense_scored[:k]
     name_scored.sort(key=lambda item: item[1], reverse=True)
 
-    bm25 = BM25Index()
-    bm25.build(lex_docs)
+    bm25 = index.lexical_index(rows, allowed_paths)
     lex_hits = bm25.search(prepared.expanded_terms, prepared.char_ngrams, k=k)
     for doc_id, score, _meta in lex_hits:
         lexical_ranking.append((doc_id, score))
@@ -348,13 +385,19 @@ def _kb_candidates(prepared, k: int) -> tuple[list[tuple[str, float]], list[tupl
 
     # Dense over curated questions
     dense_ranking: list[tuple[str, float]] = []
-    vectors = kb.dense_vectors()
+    try:
+        vectors = kb.dense_vectors()
+    except Exception:
+        vectors = []
     if len(vectors) and rows:
         from local_rag.embedder import embed_query
 
-        qvec = embed_query(prepared.normalized or prepared.raw).astype(np.float32)
-        sims = vectors @ qvec
-        order = np.argsort(-sims)[:k]
+        try:
+            qvec = embed_query(prepared.normalized or prepared.raw).astype(np.float32)
+            sims = vectors @ qvec
+            order = np.argsort(-sims)[:k]
+        except Exception:
+            order = []
         for idx in order:
             row = rows[int(idx)]
             score = float(sims[int(idx)])
@@ -814,10 +857,19 @@ def _chat_metadata_answer(files: list[dict], question: str, language: str) -> tu
 
 
 def _wants_file_content(question: str) -> bool:
-    """True when the user asks what a document is about / says, not just where it is."""
+    """True when the user needs file *contents* inspected — not just a path list.
+
+    Covers summarization, extraction (passport number…), language ID, visual asks,
+    and generic “what does this say” questions. File-find / count / metadata stay False.
+    """
     q = (question or "").lower()
     if _wants_chat_overview(q) or _wants_file_metadata(q):
         return False
+    from local_rag.question_intent import classify_question
+
+    plan = classify_question(question)
+    if plan.needs_content:
+        return True
     patterns = (
         r"\bwhat\s+(is|are|was|were)\b.+\b(on|about|for)\b",
         r"\bwhat\s+(does|did)\b.+\b(say|talk about|cover|discuss)\b",
@@ -1363,6 +1415,7 @@ def _template_file_answer(question: str, hits: list[dict], language: str) -> str
     return "\n".join(lines)
 
 
+@timed('retrieval')
 def retrieve_verified(
     question: str,
     *,
@@ -1758,7 +1811,19 @@ def retrieve_verified(
     if not city and routed.filters.get("city"):
         trip_hints["city"] = routed.filters["city"]
 
-    kb_dense, kb_lex, kb_meta = _kb_candidates(prepared, RETRIEVE_CANDIDATES)
+    if allowed_paths is not None:
+        has_indexed_files = len(allowed_paths) > 0
+    else:
+        has_indexed_files = False
+        try:
+            with store.connect() as conn:
+                has_indexed_files = conn.execute("SELECT 1 FROM files LIMIT 1").fetchone() is not None
+        except Exception:
+            has_indexed_files = False
+
+    if has_indexed_files and not confidence.detect_emergency(question):
+        prefer_kb = False
+    kb_dense, kb_lex, kb_meta = _kb_candidates(prepared, RETRIEVE_CANDIDATES) if prefer_kb else ([], [], {})
     doc_dense, doc_lex, doc_legacy, doc_fts, doc_meta = _doc_candidates(
         resolved["resolved_question"],
         prepared,
@@ -1782,15 +1847,6 @@ def retrieve_verified(
     meta_by_id.update(doc_meta)
     meta_by_id.update(kb_meta)  # KB wins on id collision (none expected)
 
-    if allowed_paths is not None:
-        has_indexed_files = len(allowed_paths) > 0
-    else:
-        has_indexed_files = False
-        try:
-            with store.connect() as conn:
-                has_indexed_files = int(conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]) > 0
-        except Exception:
-            has_indexed_files = False
 
     fileish = (
         routed.intent in {"file_lookup", "trip_search", "metadata_filter", "semantic_search"}
@@ -2108,6 +2164,13 @@ def retrieve_verified(
             sources = _dedupe_hits(sources)
 
     answer_intent = resolved.get("intent")
+    from local_rag.question_intent import classify_question
+
+    q_plan = classify_question(resolved["resolved_question"] or question)
+    if q_plan.needs_content:
+        content_q = True
+        stages["needs_content"] = True
+        stages["question_intent"] = q_plan.intent
     if validation.ok and pool:
         best = pool[0]
         if fileish or best.get("source_type") == "document":
@@ -2118,8 +2181,10 @@ def retrieve_verified(
                 # Surface the document(s) used for the content answer first.
                 sources = _pick_content_hits(resolved["resolved_question"], sources or pool) or sources
                 sources = attach_explanations(resolved["resolved_question"], sources)
-                answer_intent = "file_content"
+                answer_intent = q_plan.intent if q_plan.needs_content else "file_content"
                 stages["file_content"] = True
+                # Extractive templates are only a preview — LLM/on-demand inspect next.
+                stages["needs_llm"] = True
             else:
                 answer = _template_file_answer(resolved["resolved_question"], sources, prepared.language)
                 answer_intent = "file_lookup"

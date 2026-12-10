@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from local_rag.performance import profile_request
+
 import json
 import re
 import threading
@@ -21,12 +23,23 @@ from local_rag.browse import list_dir, personal_pc_root, roots
 from local_rag.crawl.config import DEFAULT_CONFIG_PATH, load_crawl_config
 from local_rag.gemini import call_gemini, default_model, gemini_configured, verify_gemini
 from local_rag.library import build_library, filter_library
+from local_rag.local_ai import call_local_ai, needs_multimodal
 from local_rag.permissions import load_permissions, save_permissions
 from local_rag.pipeline import index_folder, index_paths
+from local_rag.question_intent import (
+    answer_addresses_question,
+    classify_question,
+    wants_content_inspection,
+)
 from local_rag.settings import MODEL_ID, ROOT, STATIC_DIR
 from local_rag.ollama import DEFAULT_BASE_URL as OLLAMA_DEFAULT_URL
 from local_rag.ollama import DEFAULT_MODEL as OLLAMA_DEFAULT_MODEL
 from local_rag.ollama import ensure_runtime_async, get_ai_status, probe_ollama
+from local_rag.setup_ai import (
+    bundled_model_dir,
+    ensure_bundled_model_async,
+    get_setup_status,
+)
 from local_rag.user_settings import (
     get_settings,
     public_settings,
@@ -266,14 +279,17 @@ def _warm_models() -> None:
             get_index()
         except Exception:
             pass
-        # Built-in local AI (Ollama + default model) — core product path.
+        # Built-in local AI — prefer bundled weights (no network); else Ollama pull.
         try:
             prefs = get_settings()
-            ensure_runtime_async(
-                model=prefs.get("ollama_model") or OLLAMA_DEFAULT_MODEL,
-                base_url=prefs.get("ollama_base_url") or OLLAMA_DEFAULT_URL,
-                pull_if_missing=True,
-            )
+            if bundled_model_dir():
+                ensure_bundled_model_async(pull_if_missing=False)
+            else:
+                ensure_runtime_async(
+                    model=prefs.get("ollama_model") or OLLAMA_DEFAULT_MODEL,
+                    base_url=prefs.get("ollama_base_url") or OLLAMA_DEFAULT_URL,
+                    pull_if_missing=True,
+                )
         except Exception:
             pass
 
@@ -355,6 +371,35 @@ class RenameRequest(BaseModel):
     session_id: str | None = None
     # Default false — first call returns a plan for explicit confirmation.
     confirm: bool = False
+
+
+from local_rag.collection_analysis import AnalysisPlan
+
+
+class AnalysisRequest(BaseModel):
+    plan: AnalysisPlan
+    chat_id: str | None = None
+    paths: list[str] | None = None
+
+
+@app.post("/api/analyze")
+def analyze_collection(body: AnalysisRequest):
+    from local_rag.collection_analysis import analyze
+    from local_rag.ops.interactive import interactive_session
+
+    scope = set(store.list_chat_paths(body.chat_id)) if body.chat_id else None
+    if body.paths is not None:
+        requested = set(body.paths)
+        if scope is not None and not requested <= scope:
+            raise HTTPException(status_code=403, detail="Analysis paths must belong to this chat")
+        scope = requested
+    if scope is None and not body.plan.folder:
+        raise HTTPException(status_code=400, detail="Choose files, a chat, or a folder to analyze")
+    with interactive_session():
+        try:
+            return analyze(body.plan, allowed_paths=scope)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 def _log(message: str) -> None:
@@ -497,19 +542,31 @@ def ollama_status():
 
 @app.get("/api/ai/status")
 def ai_status():
-    return {"ok": True, **get_ai_status(), **public_settings()}
+    setup = get_setup_status()
+    ai = get_ai_status()
+    return {
+        "ok": True,
+        **ai,
+        **public_settings(),
+        "setup": setup,
+        "bundled_model": bool(bundled_model_dir()),
+    }
 
 
 @app.post("/api/ai/setup")
 def ai_setup():
-    """Kick (or re-kick) local AI ensure: start Ollama + pull model."""
+    """Install bundled local AI (preferred) or start Ollama + pull as fallback."""
     prefs = get_settings()
-    ensure_runtime_async(
-        model=prefs.get("ollama_model") or OLLAMA_DEFAULT_MODEL,
-        base_url=prefs.get("ollama_base_url") or OLLAMA_DEFAULT_URL,
-        pull_if_missing=True,
-    )
-    return {"ok": True, **get_ai_status()}
+    if bundled_model_dir():
+        # Offline path: copy/register weights shipped inside the zip/exe.
+        ensure_bundled_model_async(pull_if_missing=False)
+    else:
+        ensure_runtime_async(
+            model=prefs.get("ollama_model") or OLLAMA_DEFAULT_MODEL,
+            base_url=prefs.get("ollama_base_url") or OLLAMA_DEFAULT_URL,
+            pull_if_missing=True,
+        )
+    return {"ok": True, **get_ai_status(), "setup": get_setup_status()}
 
 
 @app.get("/api/chats")
@@ -594,8 +651,18 @@ def rename_files(body: RenameRequest):
             path = (item.get("path") or "").strip()
             new_name = (item.get("new_name") or "").strip()
             old_name = (item.get("old_name") or Path(path).name).strip()
-            if path and new_name:
-                ops.append(RenameOp(path=path, old_name=old_name, new_name=new_name))
+            action = (item.get("action") or "rename").strip().lower()
+            dest_dir = (item.get("dest_dir") or "").strip()
+            if path and (new_name or action in {"move", "mkdir"}):
+                ops.append(
+                    RenameOp(
+                        path=path,
+                        old_name=old_name or Path(path).name,
+                        new_name=new_name or old_name or Path(path).name,
+                        action=action,
+                        dest_dir=dest_dir,
+                    )
+                )
     else:
         ops = get_pending(body.session_id)
     if not ops:
@@ -603,9 +670,60 @@ def rename_files(body: RenameRequest):
     if not body.confirm:
         set_pending(body.session_id, ops)
         return {"ok": True, "needs_confirm": True, "rename_plan": [op.to_dict() for op in ops]}
+    pending = get_pending(body.session_id)
+    if not pending or ops != pending:
+        raise HTTPException(status_code=409, detail="Preview these exact changes before confirming")
+    # Revalidate both ends after confirmation, including resolved symlinks.
+    for op in pending:
+        _authorized_local_path(op.path)
+        if op.action in {"move", "copy"}:
+            _authorized_local_path(op.dest_dir)
+        elif op.action == "mkdir":
+            _authorized_local_path(op.dest_dir or str(Path(op.path) / op.new_name))
     result = apply_renames(ops)
     clear_pending(body.session_id)
     return {"ok": result.get("ok", False), **result}
+
+
+class UndoRequest(BaseModel):
+    operation_id: str
+    confirm: bool = False
+
+
+class CancelFilePlan(BaseModel):
+    session_id: str | None = None
+
+
+@app.post("/api/files/cancel")
+def cancel_file_plan(body: CancelFilePlan):
+    from local_rag.file_actions import clear_pending
+    clear_pending(body.session_id)
+    return {"ok": True}
+
+
+@app.get("/api/files/history")
+def file_operation_history():
+    from local_rag.operation_history import history
+    return {"operations": history()}
+
+
+@app.post("/api/files/undo")
+def undo_file_operation(body: UndoRequest):
+    if not load_permissions().get('file_modify'):
+        raise HTTPException(status_code=403, detail="Advanced access is off")
+    from local_rag.operation_history import undo
+    try:
+        return undo(body.operation_id, confirm=body.confirm)
+    except (ValueError, OSError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.post("/api/files/recover")
+def recover_file_operations():
+    if not load_permissions().get('file_modify'):
+        raise HTTPException(status_code=403, detail="Advanced access is off")
+    from local_rag.operation_history import recover
+    return {"operations": recover()}
 
 
 @app.get("/api/gemini/status")
@@ -719,42 +837,9 @@ def clear_index():
 
 
 def _authorized_local_path(path: str) -> Path:
-    """Resolve a preview/reveal path; reject arbitrary filesystem access.
+    from local_rag.path_access import authorized_local_path
 
-    Allowed when the path is registered in the local index, or under a
-    non-empty crawl authorized_roots list. Empty authorized_roots must not
-    open the whole machine via the local API. Symlinks are resolved first.
-    """
-    from local_rag.crawl.config import load_crawl_config
-    from local_rag.crawl.discover import path_allowed
-
-    raw = Path(path).expanduser()
-    if not raw.is_absolute():
-        raise HTTPException(status_code=400, detail="Absolute path required")
-    try:
-        target = raw.resolve(strict=False)
-    except OSError as exc:
-        raise HTTPException(status_code=400, detail=f"Invalid path: {exc}") from exc
-
-    # Only the resolved path may authorize access — prevents symlink escape
-    # from an indexed link to an unindexed target outside authorized roots.
-    indexed = False
-    with store.connect() as conn:
-        row = conn.execute(
-            "SELECT path FROM files WHERE path = ?",
-            (str(target),),
-        ).fetchone()
-        if row is not None:
-            indexed = True
-
-    cfg = load_crawl_config()
-    under_auth_root = bool(cfg.authorized_roots) and path_allowed(target, cfg)
-    if not indexed and not under_auth_root:
-        raise HTTPException(
-            status_code=403,
-            detail="File is not in Shelf’s index and is outside authorized folders.",
-        )
-    return target
+    return authorized_local_path(path)
 
 
 @app.get("/api/file")
@@ -1107,7 +1192,13 @@ def _apply_source_filters(hits: list[dict], body: QueryRequest) -> list[dict]:
 
 
 def _should_polish_with_llm(result: dict, question: str) -> bool:
-    """Use Ollama/Gemini only for deep document questions — not overview/metadata."""
+    """Use Ollama/Gemini for content questions — not filename/metadata/count/calc."""
+    q = result.get("resolved_question") or question or ""
+    plan = classify_question(q)
+    if plan.is_retrieval_only and not plan.needs_llm:
+        return False
+    if not needs_multimodal(q, result) and not plan.needs_llm:
+        return False
     intent = (result.get("intent") or "").strip()
     stages = result.get("stages") or {}
     skip_intents = {
@@ -1117,30 +1208,57 @@ def _should_polish_with_llm(result: dict, question: str) -> bool:
         "file_rename",
         "file_action_guided",
         "needs_file_access",
+        "file_count",
+        "library_stats",
+        "calculation",
     }
-    if intent in skip_intents:
+    if intent in skip_intents and not plan.needs_content:
         return False
     if stages.get("chat_overview") or stages.get("file_metadata") or stages.get("greeting"):
-        return False
+        # Still allow polish when the ask is clearly content/extraction despite stage.
+        if not plan.needs_content:
+            return False
     if stages.get("photo_heavy_fallback") or stages.get("content_to_overview"):
-        return False
-    if intent == "file_content" or stages.get("file_content"):
+        if not plan.needs_content:
+            return False
+    if stages.get("needs_llm") or stages.get("needs_content") or stages.get("file_content"):
+        return True
+    if plan.needs_llm or wants_content_inspection(q, result):
+        return True
+    if intent in {
+        "file_content",
+        "information_extraction",
+        "language_identification",
+        "summarization",
+        "visual_understanding",
+        "reasoning",
+        "attribute_identification",
+        "comparison",
+    }:
         return True
     from local_rag.retrieval.verified import _wants_file_content
 
-    q = result.get("resolved_question") or question or ""
     if _wants_file_content(q):
         return True
-    # Explicit summarize / key-points asks on documents.
     if re.search(
         r"\b(summarize|summary|summarise|key points?|main topics?|explain (this|the) (doc|document|note|file|pdf))\b",
         (q or "").lower(),
     ):
         return True
+    if re.search(
+        r"\b(what does|what is this|describe|interpret|translate|in amharic|በአማርኛ|"
+        r"passport number|what language)\b",
+        (q or "").lower(),
+    ):
+        return True
+    # Incomplete extractive answer for a content ask → keep polishing.
+    if plan.needs_content and not answer_addresses_question(q, result.get("answer") or ""):
+        return True
     return False
 
 
 @app.post("/api/query")
+@profile_request
 def query(body: QueryRequest):
     from local_rag.ops.interactive import interactive_session
 
@@ -1154,6 +1272,19 @@ def query(body: QueryRequest):
         store.create_chat(title="New chat", chat_id=chat_id)
     if chat_id:
         store.append_chat_message(chat_id, "user", question)
+    from local_rag.collection_analysis import try_question
+
+    with interactive_session():
+        analysis = try_question(question, allowed_paths=set(store.list_chat_paths(chat_id)) if chat_id else None,
+                                folder=body.folder)
+    if analysis is not None:
+        payload = {**analysis, "question": question, "intent": "collection_analysis", "mode": "local",
+                   "llm_used": False, "chat_id": chat_id, "session_id": chat_id,
+                   "abstained": not bool(analysis.get("results")), "needs_confirm": False}
+        if chat_id:
+            store.append_chat_message(chat_id, "assistant", analysis["answer"],
+                                      meta={"sources": analysis.get("sources", []), "coverage": analysis.get("coverage", {})})
+        return payload
     # Yield CPU/RAM from indexing workers; unload exclusive vision/OCR models.
     with interactive_session(hold_s=3.0):
         try:
@@ -1173,6 +1304,21 @@ def query(body: QueryRequest):
             city=body.city or None,
         )
     hits = _apply_source_filters(result.get("sources") or [], body)[: body.k]
+    # Indexed factual extraction is independent of generative model mode/status.
+    # Inspect all chunks in each selected file so a late section is not omitted.
+    direct_answer = None
+    direct_plan = classify_question(result.get('resolved_question') or question)
+    if direct_plan.needs_content and hits:
+        from local_rag.content_inspect import extraction_direct_answer, language_direct_answer
+        complete_hits = []
+        with store.connect() as conn:
+            for hit in hits:
+                chunks = conn.execute('SELECT text FROM chunks WHERE path=? ORDER BY ordinal', (hit.get('path'),)).fetchall()
+                complete_hits.append({**hit, 'text': '\n'.join(row['text'] or '' for row in chunks) or hit.get('text', '')})
+        direct_answer = language_direct_answer(complete_hits) if direct_plan.needs_language_id else extraction_direct_answer(result.get('resolved_question') or question, complete_hits)
+        if direct_answer:
+            result['answer'] = direct_answer
+            result['abstained'] = False
     mode = resolved_answer_mode(body.mode)
     gemini_key = resolved_gemini_key(body.gemini_api_key)
     prefs = get_settings()
@@ -1182,16 +1328,29 @@ def query(body: QueryRequest):
     )
     if mode in {"auto", "default", ""}:
         mode = "ollama"
-    polish = _should_polish_with_llm(result, question)
+    if mode in {"ollama", "llm"}:
+        from local_rag.inference_access import validate_inference_url
+
+        try:
+            validate_inference_url(ollama_url)
+        except (PermissionError, ValueError) as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+    polish = not direct_answer and _should_polish_with_llm(result, question)
+    # Content/extraction/language asks always continue past filename lists.
+    if not direct_answer and classify_question(result.get("resolved_question") or question).needs_content and hits:
+        polish = True
     # Keep AI runtime warm in the background, but don't block overview/metadata on it.
     ai = get_ai_status()
     if mode == "ollama" and polish and not (ai.get("reachable") and ai.get("model_ready")):
         if ai.get("phase") in {"idle", "needs_install", "error"}:
-            ensure_runtime_async(
-                model=ollama_model,
-                base_url=ollama_url,
-                pull_if_missing=True,
-            )
+            if bundled_model_dir():
+                ensure_bundled_model_async(pull_if_missing=False)
+            else:
+                ensure_runtime_async(
+                    model=ollama_model,
+                    base_url=ollama_url,
+                    pull_if_missing=True,
+                )
     effective_mode = mode
     if mode in {"ollama", "llm", "gemini", "ai"} and not polish:
         effective_mode = "local"
@@ -1213,36 +1372,186 @@ def query(body: QueryRequest):
         "stages": result.get("stages"),
         "sources": hits if not result.get("rename_plan") else (result.get("sources") or hits),
         "llm_used": False,
-        "llm_skipped": None if polish else "overview_or_metadata",
+        "llm_skipped": "indexed_content_extraction" if direct_answer else (None if polish else "overview_or_metadata"),
         "answer": result.get("answer"),
         "llm_error": None,
         "preview": local_preview(question, hits, result=result),
         "permissions": load_permissions(),
     }
+    if mode in {'local', 'verified'} and hits and not direct_answer and direct_plan.intent == 'information_extraction':
+        from local_rag.content_inspect import _question_field
+        requested_field = _question_field(result.get('resolved_question') or question)
+        if requested_field:
+            payload['answer'] = f"I couldn't find the requested {requested_field} in the indexed contents of these files."
+            payload['abstained'] = True
+            payload['answer_incomplete'] = True
 
+    # Content / extraction asks: inspect file contents even if retrieval already
+    # returned a filename list (that list is evidence, not the final answer).
+    q_plan = classify_question(result.get("resolved_question") or question)
     if (
-        polish
+        (polish or q_plan.needs_content)
+        and not direct_answer
         and mode not in {"local", "verified"}
-        and not (result.get("abstained") or not hits)
+        and hits
     ):
         if mode in {"ollama", "llm"}:
-            request_body = llm_request_body(question, hits, ollama_model)
             try:
-                payload["answer"] = call_llm(
-                    ollama_url, ollama_model, body.llm_api_key, request_body
+                from local_rag.ai_tools import TOOL_SCHEMAS, scoped_tool_executor
+
+                tool_executor = scoped_tool_executor(
+                    set(store.list_chat_paths(chat_id)) if chat_id else None
                 )
-                payload["llm_used"] = True
-                payload["llm_provider"] = "ollama"
-                payload["llm_model"] = ollama_model
+                from local_rag.content_inspect import (
+                    enrich_hits_for_question,
+                    extraction_direct_answer,
+                    hits_have_usable_text,
+                    language_direct_answer,
+                )
+
+                with interactive_session(hold_s=8.0):
+                    enriched = enrich_hits_for_question(
+                        result.get("resolved_question") or question,
+                        hits,
+                        max_files=2,
+                    )
+                if enriched:
+                    hits = enriched
+                    payload["sources"] = hits
+                    payload["stages"] = {
+                        **(payload.get("stages") or {}),
+                        "content_inspected": True,
+                        "question_intent": q_plan.intent,
+                    }
+
+                # Fast paths: answer from indexed/OCR text before any LLM.
+                direct = None
+                resolved_q = result.get("resolved_question") or question
+                if q_plan.needs_language_id:
+                    direct = language_direct_answer(hits)
+                    if direct:
+                        payload["answer"] = direct
+                        payload["llm_used"] = False
+                        payload["llm_skipped"] = "language_detector"
+                        payload["mode"] = "local"
+                        payload["intent"] = "language_identification"
+                if direct is None and (
+                    q_plan.intent
+                    in {
+                        "information_extraction",
+                        "attribute_identification",
+                        "reasoning",
+                    }
+                    or q_plan.needs_content
+                ):
+                    direct = extraction_direct_answer(resolved_q, hits)
+                    if direct:
+                        payload["answer"] = direct
+                        payload["llm_used"] = False
+                        payload["llm_skipped"] = "text_extraction"
+                        payload["mode"] = "local"
+                        payload["intent"] = q_plan.intent
+
+                # Performance: images → metadata + OCR text only. Skip vision
+                # payloads when usable text already exists (avoids multi-minute hangs).
+                use_vision = bool(q_plan.needs_vision) and not hits_have_usable_text(hits)
+                image_paths: list[str] = []
+                if use_vision:
+                    image_paths = [
+                        h["path"]
+                        for h in hits
+                        if h.get("path")
+                        and Path(h["path"]).is_file()
+                        and (
+                            str(h.get("kind") or h.get("source_type") or "").lower()
+                            in {"image", "photo", "picture"}
+                        )
+                    ][:1]
+
+                if direct is None:
+                    # First pass: no tools (faster). Tools only if answer still incomplete.
+                    ai_result = call_local_ai(
+                        question,
+                        hits,
+                        model=ollama_model,
+                        base_url=ollama_url,
+                        images=image_paths or None,
+                        tools=None,
+                        tool_executor=None,
+                        timeout=45,
+                        max_tool_rounds=1,
+                    )
+                    if ai_result.get("ok") and ai_result.get("answer"):
+                        payload["answer"] = ai_result["answer"]
+                        payload["llm_used"] = True
+                        payload["llm_provider"] = "ollama"
+                        payload["llm_model"] = ai_result.get("model") or ollama_model
+                        payload["llm_latency_ms"] = ai_result.get("latency_ms")
+                        payload["mode"] = "ollama"
+                    else:
+                        request_body = llm_request_body(question, hits, ollama_model)
+                        try:
+                            payload["answer"] = call_llm(
+                                ollama_url, ollama_model, body.llm_api_key, request_body
+                            )
+                            payload["llm_used"] = True
+                            payload["llm_provider"] = "ollama"
+                            payload["llm_model"] = ollama_model
+                            payload["mode"] = "ollama"
+                        except Exception as llm_exc:  # noqa: BLE001
+                            payload["llm_error"] = str(llm_exc)
+                        if ai_result.get("error"):
+                            payload["llm_fallback"] = ai_result["error"]
+
+                # Validation: extraction/language must not end as a bare file list.
+                if not answer_addresses_question(
+                    resolved_q,
+                    payload.get("answer") or "",
+                ):
+                    payload["answer_incomplete"] = True
+                    # One bounded retry with tools, still no heavy vision spam.
+                    retry_q = (
+                        resolved_q
+                        + "\n\nAnswer the question directly using the source text/OCR. "
+                        "Do not only list file names. If the value is missing, say so."
+                    )
+                    retry = call_local_ai(
+                        retry_q,
+                        hits,
+                        model=ollama_model,
+                        base_url=ollama_url,
+                        images=None,
+                        tools=TOOL_SCHEMAS,
+                        tool_executor=tool_executor,
+                        timeout=45,
+                        max_tool_rounds=2,
+                    )
+                    if retry.get("ok") and retry.get("answer"):
+                        payload["answer"] = retry["answer"]
+                        payload["llm_used"] = True
+                        payload["llm_provider"] = "ollama"
+                        payload["llm_model"] = retry.get("model") or ollama_model
+                        payload["llm_latency_ms"] = (
+                            (payload.get("llm_latency_ms") or 0)
+                            + (retry.get("latency_ms") or 0)
+                        )
+                        if retry.get("tool_calls"):
+                            payload["llm_tool_calls"] = retry["tool_calls"]
+                        payload["answer_incomplete"] = not answer_addresses_question(
+                            question, payload["answer"]
+                        )
             except Exception as exc:
                 payload["llm_error"] = str(exc)
-                # Keep extractive answer; surface AI setup status for the UI.
+                # Keep extractive answer; chat stays usable without the multimodal model.
                 payload["mode"] = "local"
                 payload["ai"] = get_ai_status()
-                if not payload.get("answer"):
+                if not payload.get("answer") or (
+                    q_plan.needs_content
+                    and not answer_addresses_question(question, payload.get("answer") or "")
+                ):
                     payload["answer"] = (
-                        "Local AI is still starting. I found matching files, but "
-                        "full answers need Ollama ready — open Settings if this persists."
+                        "I found matching files but could not finish reading their contents yet. "
+                        "Local AI may still be starting — open Settings → Set up / repair AI, then ask again."
                     )
         elif mode in {"gemini", "ai"}:
             perms = load_permissions()
@@ -1267,6 +1576,18 @@ def query(body: QueryRequest):
                     payload["llm_error"] = str(exc)
         elif mode not in {"local", "verified", "gemini", "ai", "ollama", "llm"}:
             raise HTTPException(status_code=400, detail=f"Unknown mode: {body.mode}")
+
+    # Keep chat answers short and organized (fact first, clean Source line).
+    try:
+        from local_rag.answer_format import organize_answer
+
+        payload["answer"] = organize_answer(
+            payload.get("answer") or "",
+            question=question,
+            sources=payload.get("sources") or hits,
+        )
+    except Exception:
+        pass
 
     coverage = _indexing_coverage()
     payload["indexing"] = coverage

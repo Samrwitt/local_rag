@@ -11,6 +11,13 @@ Maintain file IDs independent of path where possible, per-stage status, source a
 
 ## Decision log
 
+### 2026-12-10 — Phase 16 performance core (scope lock)
+- **Decision:** Prioritize (1) content Q&A with source citations, (2) images as metadata+OCR text only when vision costs latency, (3) rename/move/mkdir under Advanced access. Defer Florence/SigLIP/VL and smart auto-arrange.
+- **Alternatives:** Always multimodal vision on images; keep filename-list answers; ship source zip for sharing.
+- **Rationale:** User asked for reliable answers and org with latency first; heavy vision fought interactive speed.
+- **Migration:** Enrichment never re-OCRs rich caches; extraction/language fast paths before Qwen; LLM timeout 45s; file ops gain move/mkdir.
+- **Tests:** `tests.test_question_intent_answers` + `tests.test_file_actions_org` → 13 OK; live `/api/query` passport/language evidence in `reports/phase_16_performance_core.md`.
+
 ### 2026-12-09 — Audit + Phase 1 critical fixes
 - **Decision:** Keep existing crawl/pipeline/store architecture; fix three critical correctness/security gaps without rebuilding.
 - **Alternatives:** Full rewrite of discovery queue; always-open preview API; size-based duplicate merge.
@@ -51,5 +58,62 @@ Maintain file IDs independent of path where possible, per-stage status, source a
 - **Migration:** None for indexes; UI unlocks earlier during first-run.
 - **Tests:** `tests.test_concurrent_index_chat` → **5 OK**; report `reports/phase_14_report.md`.
 
+### 2026-12-09g — Unified multimodal local AI (Qwen3.5-0.8B)
+- **Decision:** One primary generative model via Ollama — **`qwen3.5:0.8b`** (vision + tools). Centralize in `local_rag/local_ai.py` + allowlisted `ai_tools`. Disable Florence/GeoCLIP/PaddleOCR/Qwen embed/rerank/SigLIP/VL by default; keep MiniLM ONNX + FTS5 + Tesseract + native parsers. Thinking off; adaptive `num_ctx≈2048`. Skip MM for filename/count/calc. Bundle GGUF in `vendor/ai-model` and install offline on first run with UI progress (`setup_ai`). Ship Ollama 0.40+ under `vendor/ollama` (port 11435 when system 0.22 owns 11434).
+- **Alternatives:** Keep Qwen3-4B + separate vision stack; ship 2B as default; network `ollama pull` on first run.
+- **Rationale (measured):** On this 7.5 GiB CPU laptop, 0.8B ~8.5 s avg grounded answers vs ~19 s for `qwen3:4b-instruct`; peak process RSS during bench ~55 MiB (model in Ollama). 2B deferred (download/RAM). Old integrations retained but off.
+- **Migration:** Default `SHELF_LOCAL_AI_MODEL=qwen3.5:0.8b`; packaging copies `vendor/ai-model` into zips; Win/macOS/Linux Actions vendor GGUF at build time.
+- **Evidence:** `data/bench_qwen35_quality.json`, `reports/phase_15_unified_multimodal.md`; routing tests 5 OK.
+
 ### Prior package note
 Existing implementation audited 2026-12-09 against this package; see `PROGRESS.md` and `reports/phase_01_report.md`.
+
+### 2026-12-10 — Shared mutation authorization and optional semantic retrieval
+- Canonical index/root authorization lives in `path_access.py`; preview and mutation paths
+  reuse it. Confirmation must match an existing preview before applying an API plan.
+- DenseIndex keeps all chunk rows for lexical consumers; matrix/IDs contain embedded rows only.
+  Failed query embeddings remove only semantic signals. Lexical-only legacy results require
+  >=0.6 token overlap; no invented semantic confidence is assigned.
+- No models/dependencies/downloads added. Existing indexes need no migration.
+- Evidence: seven mutation-safety tests and seven embedding-failure tests, including query API.
+
+### 2026-12-10 — Model tools inherit attachment scope
+- Bind a frozen server-selected path set in a per-invocation ContextVar. SQL predicates scope
+  metadata and document/image name resolution before LIMIT. Model arguments cannot expand
+  access. None preserves legacy library scope; an empty set grants no file access.
+- SQL JSON array binding avoids parameter-count limits without adding dependencies. Image
+  tool reads existing enrichment_json; no database migration.
+- Seven focused scope tests plus five existing local-AI routing tests pass.
+
+### 2026-12-10 — Reuse lexical preprocessing and preserve numerical precision
+- DenseIndex owns one BM25 cache keyed by attachment scope; replacement snapshot discards it.
+  Chunk revision triggers invalidate updates even when row count and maximum ID are unchanged.
+  Automatic schema extension: three triggers and meta revision entry; no content reindex needed.
+- Exact calculator parses original numeric literals with Decimal rather than binary floats;
+  context rounding is disclosed, exponent/magnitude bounds keep evaluation finite.
+- Existing-index profiling motivates the cache; five invalidation/ranking tests and nine
+  calculator/routing tests pass. Full suite rerun required after this batch.
+
+### 2026-12-10 — Atomic destination protection and inference endpoint consent
+- Confirmed regular-file moves use atomic no-replace rename on Linux/Windows; hard-link
+  reservation fallback preserves source data if unlink fails. Cross-device moves remain an
+  explicit limitation. This does not replace pending durable operation journaling/undo.
+- Shared inference URL validator requires external_llm consent outside loopback and rejects
+  non-HTTP schemes/embedded credentials. Query route and both inference helpers enforce it.
+- Corrupt/mixed embedding vectors degrade to lexical retrieval instead of breaking chat.
+
+### 2026-12-10 — Complete-scope collection analysis
+- Reuse indexed registry/chunks and local table parsers. Typed allowlisted analysis plans bind
+  chat scope before enumeration; no model SQL/code or arithmetic. Persistent analysis_cache
+  uses stat signatures plus content digests; same-content table copies do not double count.
+- Tables preserve row/sheet/cell provenance, split explicit units/currencies and flag malformed,
+  missing, conflicting-key and excluded data. Qualitative operations return attributed evidence,
+  not fabricated inference. Existing index gains one lazy cache table; no dependency added.
+
+### 2026-12-10 — Durable organization and safe undo
+- Add lazy SQLite file_operations journal before filesystem changes. Persist filesystem completion
+  before index synchronization; reconcile only matching recorded content after interruption.
+- Copy index rows/chunks without re-extraction; relocate descendant records and chat attachments.
+  Undo validates unchanged outputs, requires preview, archives copies and removes only empty
+  created directories. Batch reversal runs newest operation first. Ambiguous states require review.
+- File journal and analysis cache remain local index data. No originals used for mutation tests.

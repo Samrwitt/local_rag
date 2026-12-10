@@ -55,9 +55,24 @@ if [[ -x "$ROOT/vendor/ollama/ollama" ]]; then
   mkdir -p "$APP/vendor/ollama"
   cp -a "$ROOT/vendor/ollama/ollama" "$APP/vendor/ollama/ollama"
   chmod +x "$APP/vendor/ollama/ollama"
+  if [[ -d "$ROOT/vendor/ollama/lib" ]]; then
+    cp -a "$ROOT/vendor/ollama/lib" "$APP/vendor/ollama/lib"
+  fi
   echo "Bundled Ollama → $APP/vendor/ollama/ollama"
 else
   echo "Warning: vendor/ollama/ollama missing — AI setup will ask clients to install Ollama."
+fi
+
+# Bundle multimodal model weights (no separate download for end users).
+if [[ -f "$ROOT/vendor/ai-model/model.gguf" ]]; then
+  mkdir -p "$APP/vendor/ai-model"
+  cp -a "$ROOT/vendor/ai-model/model.gguf" "$APP/vendor/ai-model/"
+  [[ -f "$ROOT/vendor/ai-model/mmproj.gguf" ]] && cp -a "$ROOT/vendor/ai-model/mmproj.gguf" "$APP/vendor/ai-model/"
+  [[ -f "$ROOT/vendor/ai-model/Modelfile" ]] && cp -a "$ROOT/vendor/ai-model/Modelfile" "$APP/vendor/ai-model/"
+  [[ -f "$ROOT/vendor/ai-model/manifest.json" ]] && cp -a "$ROOT/vendor/ai-model/manifest.json" "$APP/vendor/ai-model/"
+  echo "Bundled AI model → $APP/vendor/ai-model ($(du -sh "$APP/vendor/ai-model" | awk '{print $1}'))"
+else
+  echo "Warning: vendor/ai-model/model.gguf missing — run scripts/vendor_ai_model.sh before release."
 fi
 
 # Relocatable double-click helpers (work after unzip to any folder).
@@ -82,16 +97,17 @@ chmod +x "$APP/Shelf" "$APP/Shelf.desktop" "$APP/Run-Shelf.sh"
 
 cp -a "$ROOT/START_HERE.txt" "$APP/START_HERE.txt" 2>/dev/null || true
 
-ZIP="$HOME/Desktop/Shelf-linux.zip"
-rm -f "$ZIP"
+OUT_ZIP="${1:-$HOME/Desktop/Shelf-linux.zip}"
+mkdir -p "$(dirname "$OUT_ZIP")"
+rm -f "$OUT_ZIP"
 (
   cd "$ROOT/dist"
-  zip -r -q "$ZIP" Shelf \
+  zip -r -q "$OUT_ZIP" Shelf \
     -x "Shelf/**/__pycache__/*"
 )
 
 echo "Done."
 echo "  App: $APP"
-echo "  Zip: $ZIP"
-du -sh "$APP" "$ZIP" 2>/dev/null || true
+echo "  Zip: $OUT_ZIP"
+du -sh "$APP" "$OUT_ZIP" 2>/dev/null || true
 echo "Double-click Shelf / Run-Shelf.sh / Shelf.desktop (or ./Shelf --browser)."

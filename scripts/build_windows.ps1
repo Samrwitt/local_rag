@@ -74,6 +74,21 @@ if (Test-Path $OllamaExe) {
   Write-Host "  Download Ollama for Windows, then copy ollama.exe to vendor\ollama\ollama.exe and rebuild."
 }
 
+# Bundle multimodal GGUF so first-run needs no separate model download.
+$AiSrc = Join-Path $Root "vendor\ai-model\model.gguf"
+$AiDst = Join-Path $App "vendor\ai-model"
+if (Test-Path $AiSrc) {
+  New-Item -ItemType Directory -Force -Path $AiDst | Out-Null
+  Copy-Item -Force $AiSrc (Join-Path $AiDst "model.gguf")
+  foreach ($extra in @("mmproj.gguf", "Modelfile", "manifest.json")) {
+    $p = Join-Path $Root "vendor\ai-model\$extra"
+    if (Test-Path $p) { Copy-Item -Force $p (Join-Path $AiDst $extra) }
+  }
+  Write-Host "Bundled AI model → $AiDst"
+} else {
+  Write-Host "Warning: vendor\ai-model\model.gguf missing — run CI vendor step or scripts/vendor_ai_model.sh."
+}
+
 # Shortcut-friendly launcher next to the exe
 @"
 @echo off

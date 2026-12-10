@@ -9,6 +9,11 @@ import os
 
 EXTRACTOR_REV = "16"
 
+
+def extraction_revision(path) -> str:
+    from pathlib import Path
+    return '17-written-coverage' if Path(path).suffix.lower() in {'.pdf', '.docx', '.xlsx', '.xlsm', '.pptx'} else EXTRACTOR_REV
+
 # None / 0 = unlimited discovery. Prefer batching over hard caps.
 def _optional_int(name: str, default: int | None) -> int | None:
     raw = os.environ.get(name)
