@@ -72,3 +72,35 @@ class LexicalInvalidationTests(unittest.TestCase):
                 conn.commit()
             self.assertEqual(len(vector_index.get_index().rows), 0)
             vector_index.invalidate()
+
+    def test_scoped_snapshot_does_not_materialize_other_chat_rows(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from local_rag import store,vector_index
+        with tempfile.TemporaryDirectory() as folder,patch('local_rag.store.sqlite_store.INDEX_PATH',Path(folder)/'index.sqlite'):
+            with store.connect() as conn:
+                for i in range(30):conn.execute('INSERT INTO chunks(path,ordinal,text,kind) VALUES (?,0,?,?)',(f'/scope/{i}.txt',f'snapshot marker {i}','text'))
+                conn.commit()
+            vector_index.invalidate()
+            chosen={'/scope/7.txt'}
+            scoped=vector_index.get_index(allowed_paths=chosen)
+            self.assertEqual([row['path'] for row in scoped.rows],list(chosen))
+            self.assertIs(scoped,vector_index.get_index(allowed_paths=chosen))
+            self.assertEqual(vector_index.get_index(allowed_paths=set()).rows,[])
+            self.assertEqual(len(vector_index.get_index().rows),30)
+            vector_index.invalidate()
+
+    def test_legacy_snapshot_reuse_keeps_scores_and_scope_without_database_read(self):
+        import numpy as np
+        from unittest.mock import patch
+        from local_rag import store
+        rows=[{'id':i,'path':f'/source/{i}.txt','ordinal':0,'text':'calibration interval marker',
+               'kind':'text','captured_at':None,'country':None,'city':None,'roles':None,'vector':None} for i in range(4)]
+        with patch('local_rag.store.sqlite_store.connect') as connect:
+            connect.return_value.__enter__.return_value.execute.return_value.fetchall.return_value=rows
+            baseline=store.search('calibration interval',None,allowed_paths={'/source/2.txt'})
+        with patch('local_rag.store.sqlite_store.connect',side_effect=AssertionError('snapshot must avoid SQL')):
+            reused=store.search('calibration interval',None,allowed_paths={'/source/2.txt'},_snapshot_rows=rows)
+        self.assertEqual(baseline,reused)
+        self.assertEqual([row['path'] for row in reused],['/source/2.txt'])

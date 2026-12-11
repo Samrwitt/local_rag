@@ -87,8 +87,9 @@ def extract(path: Path) -> Extracted:
     kind = kind_for(path)
     if kind is None:
         return _extract_other(path)
-    # Prefer Docling for office/PDF when available; fall back to lightweight parsers.
-    if kind in {"pdf", "docx", "pptx", "xlsx"}:
+    from local_rag.ops.limits import prefer_native_documents
+    # Fast mode must not instantiate a large document model before trying native parsers.
+    if kind in {"pdf", "docx", "pptx", "xlsx"} and not prefer_native_documents():
         docling_result = _try_docling(path, kind)
         if docling_result is not None:
             return _apply_place(docling_result, path.name)
@@ -109,6 +110,8 @@ def extract(path: Path) -> Extracted:
         result.kind = kind
     else:
         result = _extract_other(path)
+    if kind in {'pdf','docx','pptx','xlsx'}:
+        result.enrichment={**(result.enrichment or {}),'extractor':'native','extraction_mode':'fast_native' if prefer_native_documents() else 'native_fallback'}
     return _apply_place(result, path.name)
 
 
@@ -275,8 +278,15 @@ def _extract_pptx(path: Path) -> Extracted:
             )
             for name in sorted(names, key=lambda n: int(re.search(r"slide(\d+)\.xml$", n).group(1))):
                 root = ET.fromstring(archive.read(name))
-                parts = [node.text or "" for node in root.iter(f"{A_NS}t") if node.text]
-                line = " ".join(part.strip() for part in parts if part and part.strip())
+                paragraphs=[]
+                for para in root.iter(f"{A_NS}p"):
+                    parts=[]
+                    for node in para.iter():
+                        if node.tag==f"{A_NS}t":parts.append(node.text or '')
+                        elif node.tag==f"{A_NS}br":parts.append('\n')
+                    paragraph=''.join(parts).strip()
+                    if paragraph:paragraphs.append(paragraph)
+                line='\n'.join(paragraphs)
                 if line:
                     slide_number = int(re.search(r"slide(\d+)\.xml$", name).group(1))
                     slides.append(f"Slide {slide_number}: {line}")
@@ -593,7 +603,7 @@ def _open_image(path: Path):
     return Image.open(path), None
 
 
-def _extract_image(path: Path) -> Extracted:
+def _extract_image(path: Path, *, text_only: bool = False) -> Extracted:
     warnings = []
     lat = lon = None
     captured = source = None
@@ -673,6 +683,11 @@ def _extract_image(path: Path) -> Extracted:
         else:
             text = kept
             ocr_used = True
+
+        if text_only:
+            return Extracted(kind='image',text=text,captured_at=captured,time_source=source,
+                             country=country,lat=lat,lon=lon,device=device,warnings=warnings,
+                             ocr_used=ocr_used,enrichment={'raw':raw_meta})
 
         # Florence-2 caption when enabled/cached (exclusive load).
         try:

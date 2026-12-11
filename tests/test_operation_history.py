@@ -156,3 +156,32 @@ class OperationHistoryTests(unittest.TestCase):
         handle_rename_query('cancel',session_id='cancel-test')
         self.assertEqual(get_pending('cancel-test'),[])
         self.assertTrue(source.exists())
+
+    def test_copy_undo_archive_does_not_block_undo_of_created_parent(self):
+        source=self.seed(self.root/'original.md')
+        from local_rag.operation_history import execute
+        created=execute(RenameOp(str(self.root),self.root.name,'Archive','mkdir'))
+        copied=execute(RenameOp(str(source),source.name,source.name,'copy',str(self.root/'Archive')))
+        preview=undo(copied['id'])
+        target=Path(preview['new_path'])
+        self.assertNotIn(self.root/'Archive',target.parents)
+        undo(copied['id'],confirm=True)
+        self.assertEqual(target.read_bytes(),source.read_bytes())
+        undo(created['id']);undo(created['id'],confirm=True)
+        self.assertFalse((self.root/'Archive').exists())
+        self.assertTrue(target.exists())
+
+    def test_interrupted_copy_undo_recovers_recorded_archive_outside_created_parent(self):
+        source=self.seed(self.root/'original.md')
+        from local_rag.operation_history import execute
+        execute(RenameOp(str(self.root),self.root.name,'Archive','mkdir'))
+        copied=execute(RenameOp(str(source),source.name,source.name,'copy',str(self.root/'Archive')))
+        preview=undo(copied['id'])
+        with patch('local_rag.operation_history.unregister_owned_copy',side_effect=OSError('injected index interruption')):
+            with self.assertRaises(OSError):undo(copied['id'],confirm=True)
+        archived=Path(preview['new_path']);self.assertTrue(archived.exists())
+        recovered=recover()
+        item=next(item for item in recovered if item['id']==copied['id'])
+        self.assertEqual(item['state'],'undone')
+        self.assertEqual(item['recovery_path'],str(archived))
+        self.assertEqual(archived.read_bytes(),source.read_bytes())

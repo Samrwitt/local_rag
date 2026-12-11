@@ -1,0 +1,10 @@
+{
+  "local_rag/question_execution.py": "4eb052e9ba411e942ced2ea5cc3ddcad9e55347072e44fccaf3d452528a9d7a5",
+  "local_rag/investigation_tools.py": "409ad08b419bb99e65327f9ddc3d1b4ba3016cb0f8d53f8be09488d498a00028",
+  "local_rag/table_planning.py": "5654f4aad3a8a35b2f115b643c9b81f356037302f9ef44156a747b2d69f7d56c",
+  "local_rag/server.py": "61da1198723b977944a8e90bb423bad9dc44849834ef06f1f1aa51951a7d6036",
+  "local_rag/local_ai.py": "109981daa9a6eaa60a9df5b74250568f93bb23c7dcadd2e3dadace05b7e7be24",
+  "local_rag/extract.py": "37e73c13b9db6b4138815fda19dcc828619e58f1ab94736bdc1631870a90ef4b",
+  "scripts/run_shelf.sh": "63764b89e2dfd5618a3361e52407b2c7c9cb56dd64435ebba60d1e4f51dc7945",
+  "data/eval/generalization_final_v4.json": "03d23b0164173b75d74acb235d3b79234b85df90ade7ca113cc7b3e4951a1ac7"
+}

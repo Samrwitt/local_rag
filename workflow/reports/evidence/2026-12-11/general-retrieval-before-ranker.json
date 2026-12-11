@@ -1,0 +1,377 @@
+{
+  "metrics": {
+    "cold_first_seconds": 12.608,
+    "median_seconds": 3.877,
+    "p95_seconds": 5.56,
+    "source_order_stable": true,
+    "warm_median_seconds": 3.872,
+    "warm_p95_seconds": 5.56
+  },
+  "baseline_ref": null,
+  "registered_files": 279878,
+  "chunks": 23559,
+  "runs": [
+    {
+      "iteration": 1,
+      "seconds": 12.608,
+      "stage_timings_ms": {
+        "question_interpretation": 29.272,
+        "vector_index_load": 1306.775,
+        "query_embedding": 548.141,
+        "legacy_lookup_and_ranking": 2697.457,
+        "keyword_database_lookup": 63.328,
+        "document_retrieval": 12470.173,
+        "reranking": 8.265,
+        "retrieval": 12607.041,
+        "complete_response": 12607.683
+      },
+      "source_count": 3,
+      "expected_source_present": null,
+      "result_digest": "cac791ef63ad53a242c8ec547471f6d3e62156aa6febccfe4072fd1622a87c82"
+    },
+    {
+      "iteration": 2,
+      "seconds": 3.68,
+      "stage_timings_ms": {
+        "question_interpretation": 3.931,
+        "vector_index_load": 41.802,
+        "query_embedding": 0.042,
+        "legacy_lookup_and_ranking": 1486.96,
+        "keyword_database_lookup": 27.288,
+        "document_retrieval": 3620.192,
+        "reranking": 0.051,
+        "retrieval": 3680.12,
+        "complete_response": 3680.148
+      },
+      "source_count": 3,
+      "expected_source_present": null,
+      "result_digest": "cac791ef63ad53a242c8ec547471f6d3e62156aa6febccfe4072fd1622a87c82"
+    },
+    {
+      "iteration": 3,
+      "seconds": 3.553,
+      "stage_timings_ms": {
+        "question_interpretation": 2.508,
+        "vector_index_load": 43.046,
+        "query_embedding": 0.043,
+        "legacy_lookup_and_ranking": 1727.735,
+        "keyword_database_lookup": 32.151,
+        "document_retrieval": 3493.99,
+        "reranking": 0.036,
+        "retrieval": 3552.234,
+        "complete_response": 3552.268
+      },
+      "source_count": 3,
+      "expected_source_present": null,
+      "result_digest": "cac791ef63ad53a242c8ec547471f6d3e62156aa6febccfe4072fd1622a87c82"
+    },
+    {
+      "iteration": 4,
+      "seconds": 4.284,
+      "stage_timings_ms": {
+        "question_interpretation": 2.62,
+        "vector_index_load": 28.97,
+        "query_embedding": 0.017,
+        "legacy_lookup_and_ranking": 2457.203,
+        "keyword_database_lookup": 27.924,
+        "document_retrieval": 4236.069,
+        "reranking": 0.027,
+        "retrieval": 4284.003,
+        "complete_response": 4284.041
+      },
+      "source_count": 3,
+      "expected_source_present": null,
+      "result_digest": "cac791ef63ad53a242c8ec547471f6d3e62156aa6febccfe4072fd1622a87c82"
+    },
+    {
+      "iteration": 5,
+      "seconds": 3.773,
+      "stage_timings_ms": {
+        "question_interpretation": 2.377,
+        "vector_index_load": 27.492,
+        "query_embedding": 0.014,
+        "legacy_lookup_and_ranking": 2605.184,
+        "keyword_database_lookup": 30.409,
+        "document_retrieval": 3728.316,
+        "reranking": 0.031,
+        "retrieval": 3773.037,
+        "complete_response": 3773.074
+      },
+      "source_count": 3,
+      "expected_source_present": null,
+      "result_digest": "cac791ef63ad53a242c8ec547471f6d3e62156aa6febccfe4072fd1622a87c82"
+    },
+    {
+      "iteration": 6,
+      "seconds": 3.872,
+      "stage_timings_ms": {
+        "question_interpretation": 3.635,
+        "vector_index_load": 28.042,
+        "query_embedding": 0.012,
+        "legacy_lookup_and_ranking": 2559.743,
+        "keyword_database_lookup": 46.178,
+        "document_retrieval": 3819.238,
+        "reranking": 0.039,
+        "retrieval": 3871.913,
+        "complete_response": 3871.953
+      },
+      "source_count": 3,
+      "expected_source_present": null,
+      "result_digest": "cac791ef63ad53a242c8ec547471f6d3e62156aa6febccfe4072fd1622a87c82"
+    },
+    {
+      "iteration": 7,
+      "seconds": 4.875,
+      "stage_timings_ms": {
+        "question_interpretation": 3.041,
+        "vector_index_load": 44.391,
+        "query_embedding": 0.016,
+        "legacy_lookup_and_ranking": 3098.603,
+        "keyword_database_lookup": 25.961,
+        "document_retrieval": 4813.522,
+        "reranking": 0.025,
+        "retrieval": 4874.663,
+        "complete_response": 4874.694
+      },
+      "source_count": 3,
+      "expected_source_present": null,
+      "result_digest": "cac791ef63ad53a242c8ec547471f6d3e62156aa6febccfe4072fd1622a87c82"
+    },
+    {
+      "iteration": 8,
+      "seconds": 3.79,
+      "stage_timings_ms": {
+        "question_interpretation": 2.194,
+        "vector_index_load": 21.248,
+        "query_embedding": 0.012,
+        "legacy_lookup_and_ranking": 2694.214,
+        "keyword_database_lookup": 28.689,
+        "document_retrieval": 3753.94,
+        "reranking": 0.029,
+        "retrieval": 3789.56,
+        "complete_response": 3789.589
+      },
+      "source_count": 3,
+      "expected_source_present": null,
+      "result_digest": "cac791ef63ad53a242c8ec547471f6d3e62156aa6febccfe4072fd1622a87c82"
+    },
+    {
+      "iteration": 9,
+      "seconds": 3.882,
+      "stage_timings_ms": {
+        "question_interpretation": 4.008,
+        "vector_index_load": 31.254,
+        "query_embedding": 0.012,
+        "legacy_lookup_and_ranking": 2587.613,
+        "keyword_database_lookup": 50.501,
+        "document_retrieval": 3833.064,
+        "reranking": 0.041,
+        "retrieval": 3881.739,
+        "complete_response": 3881.788
+      },
+      "source_count": 3,
+      "expected_source_present": null,
+      "result_digest": "cac791ef63ad53a242c8ec547471f6d3e62156aa6febccfe4072fd1622a87c82"
+    },
+    {
+      "iteration": 10,
+      "seconds": 4.698,
+      "stage_timings_ms": {
+        "question_interpretation": 3.929,
+        "vector_index_load": 44.102,
+        "query_embedding": 0.016,
+        "legacy_lookup_and_ranking": 3024.006,
+        "keyword_database_lookup": 23.394,
+        "document_retrieval": 4635.885,
+        "reranking": 0.024,
+        "retrieval": 4697.559,
+        "complete_response": 4697.59
+      },
+      "source_count": 3,
+      "expected_source_present": null,
+      "result_digest": "cac791ef63ad53a242c8ec547471f6d3e62156aa6febccfe4072fd1622a87c82"
+    },
+    {
+      "iteration": 11,
+      "seconds": 3.538,
+      "stage_timings_ms": {
+        "question_interpretation": 2.155,
+        "vector_index_load": 20.055,
+        "query_embedding": 0.012,
+        "legacy_lookup_and_ranking": 2556.952,
+        "keyword_database_lookup": 32.248,
+        "document_retrieval": 3499.938,
+        "reranking": 0.033,
+        "retrieval": 3538.235,
+        "complete_response": 3538.266
+      },
+      "source_count": 3,
+      "expected_source_present": null,
+      "result_digest": "cac791ef63ad53a242c8ec547471f6d3e62156aa6febccfe4072fd1622a87c82"
+    },
+    {
+      "iteration": 12,
+      "seconds": 3.686,
+      "stage_timings_ms": {
+        "question_interpretation": 2.473,
+        "vector_index_load": 28.839,
+        "query_embedding": 0.017,
+        "legacy_lookup_and_ranking": 2386.489,
+        "keyword_database_lookup": 31.456,
+        "document_retrieval": 3640.819,
+        "reranking": 0.029,
+        "retrieval": 3685.88,
+        "complete_response": 3685.922
+      },
+      "source_count": 3,
+      "expected_source_present": null,
+      "result_digest": "cac791ef63ad53a242c8ec547471f6d3e62156aa6febccfe4072fd1622a87c82"
+    },
+    {
+      "iteration": 13,
+      "seconds": 4.146,
+      "stage_timings_ms": {
+        "question_interpretation": 3.155,
+        "vector_index_load": 31.016,
+        "query_embedding": 0.012,
+        "legacy_lookup_and_ranking": 2665.432,
+        "keyword_database_lookup": 29.443,
+        "document_retrieval": 4101.255,
+        "reranking": 0.069,
+        "retrieval": 4145.434,
+        "complete_response": 4145.47
+      },
+      "source_count": 3,
+      "expected_source_present": null,
+      "result_digest": "cac791ef63ad53a242c8ec547471f6d3e62156aa6febccfe4072fd1622a87c82"
+    },
+    {
+      "iteration": 14,
+      "seconds": 3.829,
+      "stage_timings_ms": {
+        "question_interpretation": 3.145,
+        "vector_index_load": 27.672,
+        "query_embedding": 0.012,
+        "legacy_lookup_and_ranking": 2579.261,
+        "keyword_database_lookup": 55.219,
+        "document_retrieval": 3777.142,
+        "reranking": 0.038,
+        "retrieval": 3828.708,
+        "complete_response": 3828.747
+      },
+      "source_count": 3,
+      "expected_source_present": null,
+      "result_digest": "cac791ef63ad53a242c8ec547471f6d3e62156aa6febccfe4072fd1622a87c82"
+    },
+    {
+      "iteration": 15,
+      "seconds": 4.18,
+      "stage_timings_ms": {
+        "question_interpretation": 4.671,
+        "vector_index_load": 46.658,
+        "query_embedding": 0.017,
+        "legacy_lookup_and_ranking": 2838.948,
+        "keyword_database_lookup": 37.354,
+        "document_retrieval": 4116.274,
+        "reranking": 0.033,
+        "retrieval": 4180.059,
+        "complete_response": 4180.099
+      },
+      "source_count": 3,
+      "expected_source_present": null,
+      "result_digest": "cac791ef63ad53a242c8ec547471f6d3e62156aa6febccfe4072fd1622a87c82"
+    },
+    {
+      "iteration": 16,
+      "seconds": 3.647,
+      "stage_timings_ms": {
+        "question_interpretation": 2.847,
+        "vector_index_load": 32.301,
+        "query_embedding": 0.02,
+        "legacy_lookup_and_ranking": 2352.687,
+        "keyword_database_lookup": 28.954,
+        "document_retrieval": 3594.705,
+        "reranking": 0.032,
+        "retrieval": 3646.452,
+        "complete_response": 3646.48
+      },
+      "source_count": 3,
+      "expected_source_present": null,
+      "result_digest": "cac791ef63ad53a242c8ec547471f6d3e62156aa6febccfe4072fd1622a87c82"
+    },
+    {
+      "iteration": 17,
+      "seconds": 3.632,
+      "stage_timings_ms": {
+        "question_interpretation": 2.515,
+        "vector_index_load": 33.124,
+        "query_embedding": 0.013,
+        "legacy_lookup_and_ranking": 2327.768,
+        "keyword_database_lookup": 29.814,
+        "document_retrieval": 3588.732,
+        "reranking": 0.049,
+        "retrieval": 3631.376,
+        "complete_response": 3631.433
+      },
+      "source_count": 3,
+      "expected_source_present": null,
+      "result_digest": "cac791ef63ad53a242c8ec547471f6d3e62156aa6febccfe4072fd1622a87c82"
+    },
+    {
+      "iteration": 18,
+      "seconds": 3.992,
+      "stage_timings_ms": {
+        "question_interpretation": 3.272,
+        "vector_index_load": 28.334,
+        "query_embedding": 0.012,
+        "legacy_lookup_and_ranking": 2727.017,
+        "keyword_database_lookup": 30.89,
+        "document_retrieval": 3944.058,
+        "reranking": 0.028,
+        "retrieval": 3991.505,
+        "complete_response": 3991.542
+      },
+      "source_count": 3,
+      "expected_source_present": null,
+      "result_digest": "cac791ef63ad53a242c8ec547471f6d3e62156aa6febccfe4072fd1622a87c82"
+    },
+    {
+      "iteration": 19,
+      "seconds": 4.5,
+      "stage_timings_ms": {
+        "question_interpretation": 3.458,
+        "vector_index_load": 31.102,
+        "query_embedding": 0.012,
+        "legacy_lookup_and_ranking": 3234.561,
+        "keyword_database_lookup": 50.904,
+        "document_retrieval": 4446.166,
+        "reranking": 0.041,
+        "retrieval": 4499.78,
+        "complete_response": 4499.827
+      },
+      "source_count": 3,
+      "expected_source_present": null,
+      "result_digest": "cac791ef63ad53a242c8ec547471f6d3e62156aa6febccfe4072fd1622a87c82"
+    },
+    {
+      "iteration": 20,
+      "seconds": 5.56,
+      "stage_timings_ms": {
+        "question_interpretation": 4.894,
+        "vector_index_load": 46.934,
+        "query_embedding": 0.017,
+        "legacy_lookup_and_ranking": 3781.469,
+        "keyword_database_lookup": 48.513,
+        "document_retrieval": 5488.112,
+        "reranking": 0.041,
+        "retrieval": 5559.385,
+        "complete_response": 5559.429
+      },
+      "source_count": 3,
+      "expected_source_present": null,
+      "result_digest": "cac791ef63ad53a242c8ec547471f6d3e62156aa6febccfe4072fd1622a87c82"
+    }
+  ],
+  "peak_python_rss_mib": 1672.36,
+  "process_cpu_seconds": 109.1
+}

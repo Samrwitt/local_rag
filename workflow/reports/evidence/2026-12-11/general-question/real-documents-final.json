@@ -1,0 +1,117 @@
+{
+  "label": "final-real-documents",
+  "dataset_sha256": "9e7fbee87a99f81d091b626c65235aafbc1dd0b88e3c7c8d5668fe7b89b37001",
+  "split": "all",
+  "passed": 0,
+  "cases": 2,
+  "median_seconds": 39.444500000000005,
+  "p95_seconds": 43.444,
+  "query_cpu_seconds": 2.193,
+  "query_wall_seconds": 78.896,
+  "peak_python_rss_mib": 245.24609375,
+  "results": [
+    {
+      "id": "real_acceptance",
+      "split": "holdout",
+      "checks": {
+        "http_ok": true,
+        "source_set": false,
+        "minimum_aspects": false,
+        "not_abstained": false
+      },
+      "passed": false,
+      "seconds": 43.444,
+      "answer": "The proposed answer could not be supported by the inspected evidence.",
+      "sources": [],
+      "claims": 0,
+      "grounding": {
+        "valid": true,
+        "mode": "bounded_investigation",
+        "inferred": false,
+        "semantic_completeness_verified": false
+      },
+      "failure": {
+        "reason": "answer_rejected"
+      },
+      "execution": {
+        "version": "bounded-question-v4",
+        "calls": 3,
+        "tools": [
+          {
+            "tool": "read",
+            "source": "S1",
+            "refresh": false,
+            "status": "ok",
+            "passages": 20,
+            "complete": true
+          }
+        ],
+        "coverage": {
+          "scoped_files": 1,
+          "inspected_files": 1,
+          "available_windows": 20,
+          "examined_windows": 4,
+          "all_text_read": true,
+          "original_coverage_verified": false,
+          "warnings": []
+        }
+      }
+    },
+    {
+      "id": "real_model_tradeoff",
+      "split": "holdout",
+      "checks": {
+        "http_ok": true,
+        "source_set": false,
+        "minimum_aspects": false,
+        "not_abstained": false
+      },
+      "passed": false,
+      "seconds": 35.445,
+      "answer": "The proposed answer could not be supported by the inspected evidence.",
+      "sources": [],
+      "claims": 0,
+      "grounding": {
+        "valid": true,
+        "mode": "bounded_investigation",
+        "inferred": false,
+        "semantic_completeness_verified": false
+      },
+      "failure": {
+        "reason": "answer_rejected"
+      },
+      "execution": {
+        "version": "bounded-question-v4",
+        "calls": 3,
+        "tools": [
+          {
+            "tool": "read",
+            "source": "S1",
+            "refresh": false,
+            "status": "ok",
+            "passages": 24,
+            "complete": true
+          },
+          {
+            "tool": "search",
+            "matches": 0
+          },
+          {
+            "tool": "search",
+            "matches": 0
+          }
+        ],
+        "coverage": {
+          "scoped_files": 1,
+          "inspected_files": 1,
+          "available_windows": 24,
+          "examined_windows": 2,
+          "all_text_read": true,
+          "original_coverage_verified": false,
+          "warnings": []
+        }
+      }
+    }
+  ],
+  "limitations": "Public authored probes, one request each. Exact aspects/source sets are minimum checks, not independent human semantic review. Holdout must not drive code or prompt tuning."
+}

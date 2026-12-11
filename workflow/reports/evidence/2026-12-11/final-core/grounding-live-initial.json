@@ -1,0 +1,171 @@
+[
+  {
+    "question": "Compare cooling duration and specimen storage for these protocols.",
+    "seconds": 7.496,
+    "answer": "Stated in the selected sources:\nprotocol-a.txt: \u201cCooling duration: 14 minutes.\u201d \u201cSpecimen storage: 6 months.\u201d\nprotocol-b.txt: \u201cCooling duration: 9 minutes.\u201d \u201cSpecimen storage: 8 months.\u201d",
+    "claims": [
+      {
+        "claim_id": "0f9a6a852e3685e513627d19b76de790c09761fcfc254030c333923f16ef15ad",
+        "text": "Cooling duration: 14 minutes.",
+        "kind": "directly_stated",
+        "evidence_ids": [
+          "1a853cce0b400c0d61704229978a45f32a48007bcaded16f5523e8cd45cf3e29"
+        ],
+        "source_ids": [
+          "06c72efcf860dcfa23559454ffa52164e82a7ef170188ff996ed31090dc4dbcb"
+        ]
+      },
+      {
+        "claim_id": "abb595c5ae050b5b287e066cf1e8cc9821a2291c95348a2c0655ffa8f94471db",
+        "text": "Specimen storage: 6 months.",
+        "kind": "directly_stated",
+        "evidence_ids": [
+          "3c8dc10950f7ee4cec7709d332fef88559df8fc106d77a7f3435ef1abd1cbf29"
+        ],
+        "source_ids": [
+          "06c72efcf860dcfa23559454ffa52164e82a7ef170188ff996ed31090dc4dbcb"
+        ]
+      },
+      {
+        "claim_id": "247a0bbf2a9a5868d827dc4cbc9f06e4e7763600c356ca6c783a327cbb94ae70",
+        "text": "Cooling duration: 9 minutes.",
+        "kind": "directly_stated",
+        "evidence_ids": [
+          "8a0f6ce4890d10eed2d1294cf9ebf499997d9262b2db08e60f0df701aeb501bc"
+        ],
+        "source_ids": [
+          "ee18c130bd1b1ea9418a14846989166181ebeab6a73c0a3060319568a22050ce"
+        ]
+      },
+      {
+        "claim_id": "e61d08f698f6c1f0c5bb4074577ee14efb1b7645dde300cc44ba08d00ba1bf71",
+        "text": "Specimen storage: 8 months.",
+        "kind": "directly_stated",
+        "evidence_ids": [
+          "c908f18155e72a19662a066b77c57bb75d90814662daa70876f8f4f1be2c9483"
+        ],
+        "source_ids": [
+          "ee18c130bd1b1ea9418a14846989166181ebeab6a73c0a3060319568a22050ce"
+        ]
+      }
+    ],
+    "evidence": [
+      {
+        "source_id": "06c72efcf860dcfa23559454ffa52164e82a7ef170188ff996ed31090dc4dbcb",
+        "path": "/public/protocol-a.txt",
+        "name": "protocol-a.txt",
+        "quote": "Cooling duration: 14 minutes.",
+        "locator": {
+          "start": 0,
+          "end": 29,
+          "offset_scope": "supplied_text"
+        },
+        "kind": null,
+        "source_type": "document",
+        "evidence_id": "1a853cce0b400c0d61704229978a45f32a48007bcaded16f5523e8cd45cf3e29"
+      },
+      {
+        "source_id": "06c72efcf860dcfa23559454ffa52164e82a7ef170188ff996ed31090dc4dbcb",
+        "path": "/public/protocol-a.txt",
+        "name": "protocol-a.txt",
+        "quote": "Specimen storage: 6 months.",
+        "locator": {
+          "start": 30,
+          "end": 57,
+          "offset_scope": "supplied_text"
+        },
+        "kind": null,
+        "source_type": "document",
+        "evidence_id": "3c8dc10950f7ee4cec7709d332fef88559df8fc106d77a7f3435ef1abd1cbf29"
+      },
+      {
+        "source_id": "ee18c130bd1b1ea9418a14846989166181ebeab6a73c0a3060319568a22050ce",
+        "path": "/public/protocol-b.txt",
+        "name": "protocol-b.txt",
+        "quote": "Cooling duration: 9 minutes.",
+        "locator": {
+          "start": 0,
+          "end": 28,
+          "offset_scope": "supplied_text"
+        },
+        "kind": null,
+        "source_type": "document",
+        "evidence_id": "8a0f6ce4890d10eed2d1294cf9ebf499997d9262b2db08e60f0df701aeb501bc"
+      },
+      {
+        "source_id": "ee18c130bd1b1ea9418a14846989166181ebeab6a73c0a3060319568a22050ce",
+        "path": "/public/protocol-b.txt",
+        "name": "protocol-b.txt",
+        "quote": "Specimen storage: 8 months.",
+        "locator": {
+          "start": 29,
+          "end": 56,
+          "offset_scope": "supplied_text"
+        },
+        "kind": null,
+        "source_type": "document",
+        "evidence_id": "c908f18155e72a19662a066b77c57bb75d90814662daa70876f8f4f1be2c9483"
+      }
+    ],
+    "sources": [
+      {
+        "source_id": "06c72efcf860dcfa23559454ffa52164e82a7ef170188ff996ed31090dc4dbcb",
+        "path": "/public/protocol-a.txt",
+        "name": "protocol-a.txt",
+        "kind": null,
+        "source_type": "document",
+        "anchors": [
+          "Text 1\u201329",
+          "Text 31\u201357"
+        ],
+        "evidence_ids": [
+          "1a853cce0b400c0d61704229978a45f32a48007bcaded16f5523e8cd45cf3e29",
+          "3c8dc10950f7ee4cec7709d332fef88559df8fc106d77a7f3435ef1abd1cbf29"
+        ]
+      },
+      {
+        "source_id": "ee18c130bd1b1ea9418a14846989166181ebeab6a73c0a3060319568a22050ce",
+        "path": "/public/protocol-b.txt",
+        "name": "protocol-b.txt",
+        "kind": null,
+        "source_type": "document",
+        "anchors": [
+          "Text 1\u201328",
+          "Text 30\u201356"
+        ],
+        "evidence_ids": [
+          "8a0f6ce4890d10eed2d1294cf9ebf499997d9262b2db08e60f0df701aeb501bc",
+          "c908f18155e72a19662a066b77c57bb75d90814662daa70876f8f4f1be2c9483"
+        ]
+      }
+    ],
+    "abstained": false,
+    "grounding": {
+      "valid": true,
+      "mode": "validated_evidence_selection",
+      "inferred": false,
+      "scope": "supplied passages",
+      "semantic_completeness_verified": false
+    },
+    "llm_used": true,
+    "llm_latency_ms": 7391.064
+  },
+  {
+    "question": "What is the project budget?",
+    "seconds": 3.223,
+    "answer": "I couldn't find enough supporting evidence to answer this question in the supplied passages.",
+    "claims": [],
+    "evidence": [],
+    "sources": [],
+    "abstained": true,
+    "grounding": {
+      "valid": true,
+      "mode": "validated_evidence_selection",
+      "inferred": false,
+      "scope": "supplied passages",
+      "semantic_completeness_verified": false
+    },
+    "llm_used": true,
+    "llm_latency_ms": 3221.316
+  }
+]

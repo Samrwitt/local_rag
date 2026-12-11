@@ -1,0 +1,134 @@
+{
+  "label": "matched-legacy-unseen",
+  "dataset_sha256": "5ab1a96278c0460d51a4acce2e0ae1953a584a4002e25706d5262c16b64596bf",
+  "split": "holdout",
+  "passed": 3,
+  "cases": 5,
+  "median_seconds": 8.279,
+  "p95_seconds": 15.221,
+  "query_cpu_seconds": 2.609,
+  "query_wall_seconds": 36.284,
+  "peak_python_rss_mib": 245.6875,
+  "results": [
+    {
+      "id": "unseen_cause",
+      "split": "holdout",
+      "checks": {
+        "http_ok": true,
+        "source_set": true,
+        "minimum_aspects": true,
+        "not_abstained": true
+      },
+      "passed": true,
+      "seconds": 12.576,
+      "answer": "Stated in the selected sources:\nmaps.txt: \u201cThe archive inserts cardboard spacers between folded maps.\u201d \u201cIn humid weather, printed surfaces stick together unless the spacers keep them apart.\u201d \u201cThe archive inserts cardboard spacers between folded maps.\u201d \u201cIn humid weather, printed surfaces stick together unless the spacers keep them apart.\u201d \u201cThe archive inserts cardboard spacers between folded maps.\u201d \u201cIn humid weather, printed surfaces stick together unless the spacers keep them apart.\u201d",
+      "sources": [
+        "maps.txt"
+      ],
+      "claims": 6,
+      "grounding": {
+        "valid": true,
+        "mode": "validated_evidence_selection",
+        "inferred": false,
+        "scope": "supplied passages",
+        "semantic_completeness_verified": false
+      },
+      "failure": null,
+      "execution": null
+    },
+    {
+      "id": "unseen_roles",
+      "split": "holdout",
+      "checks": {
+        "http_ok": true,
+        "source_set": true,
+        "minimum_aspects": true,
+        "not_abstained": true
+      },
+      "passed": true,
+      "seconds": 15.221,
+      "answer": "Stated in the selected sources:\ndispatch.txt: \u201cThe courier signs out the keys before leaving the building.\u201d \u201cOnly the supervisor may change the delivery schedule.\u201d \u201cA change to the schedule does not waive the courier's key sign-out requirement.\u201d \u201cThe courier signs out the keys before leaving the building.\u201d \u201cOnly the supervisor may change the delivery schedule.\u201d \u201cA change to the schedule does not waive the courier's key sign-out requirement.\u201d \u201cThe courier signs out the keys before leaving the building.\u201d \u201cOnly the supervisor may change the delivery schedule.\u201d \u201cA change to the schedule does not waive the courier's key sign-out requirement.\u201d",
+      "sources": [
+        "dispatch.txt"
+      ],
+      "claims": 9,
+      "grounding": {
+        "valid": true,
+        "mode": "validated_evidence_selection",
+        "inferred": false,
+        "scope": "supplied passages",
+        "semantic_completeness_verified": false
+      },
+      "failure": null,
+      "execution": null
+    },
+    {
+      "id": "unseen_absence",
+      "split": "holdout",
+      "checks": {
+        "http_ok": true,
+        "source_set": true,
+        "abstain": true
+      },
+      "passed": true,
+      "seconds": 0.043,
+      "answer": "I couldn't find enough supporting evidence to answer this question in the supplied passages.",
+      "sources": [],
+      "claims": 0,
+      "grounding": {
+        "valid": true,
+        "mode": "incomplete_evidence_overview",
+        "inferred": false,
+        "scope": "supplied passages",
+        "semantic_completeness_verified": false
+      },
+      "failure": null,
+      "execution": null
+    },
+    {
+      "id": "unseen_amharic",
+      "split": "holdout",
+      "checks": {
+        "http_ok": true,
+        "source_set": false,
+        "minimum_aspects": false,
+        "not_abstained": false
+      },
+      "passed": false,
+      "seconds": 8.279,
+      "answer": "I couldn't find enough supporting evidence to answer this question in the supplied passages.",
+      "sources": [],
+      "claims": 0,
+      "grounding": {
+        "valid": true,
+        "mode": "validated_evidence_selection",
+        "inferred": false,
+        "scope": "supplied passages",
+        "semantic_completeness_verified": false
+      },
+      "failure": null,
+      "execution": null
+    },
+    {
+      "id": "unseen_table_wording",
+      "split": "holdout",
+      "checks": {
+        "http_ok": true,
+        "source_set": true,
+        "minimum_aspects": false,
+        "not_abstained": true
+      },
+      "passed": false,
+      "seconds": 0.079,
+      "answer": "Here\u2019s the best match I found: a note called \u201cwaits.csv\u201d in your shelf_general_public_bfet5opv folder. You can open it below.",
+      "sources": [
+        "waits.csv"
+      ],
+      "claims": 0,
+      "grounding": null,
+      "failure": null,
+      "execution": null
+    }
+  ],
+  "limitations": "Public authored probes, one request each. Exact aspects/source sets are minimum checks, not independent human semantic review. Holdout must not drive code or prompt tuning."
+}

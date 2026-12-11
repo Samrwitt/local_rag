@@ -62,7 +62,7 @@ def fingerprint(path):
     return digest.hexdigest()
 
 
-def sync_paths(source, destination, *, directory=False, copy=False):
+def sync_paths(source, destination, *, directory=False, copy=False, copy_token=None):
     source, destination = Path(source), Path(destination)
     if directory:
         with store.connect() as conn:
@@ -73,26 +73,29 @@ def sync_paths(source, destination, *, directory=False, copy=False):
     for old in paths:
         new = str(destination / Path(old).relative_to(source)) if directory and old != str(source) else str(destination)
         if copy:
-            _copy_index(old, new)
+            _copy_index(old, new, copy_token=copy_token)
         else:
             store.move_file_path(old, new, name=Path(new).name)
     from local_rag.vector_index import invalidate
     invalidate()
 
 
-def _copy_index(old, new):
+def _copy_index(old, new, *, copy_token=None):
     from local_rag.store.sqlite_store import _fts_insert_chunks
     with store.connect() as conn:
         row = conn.execute('SELECT * FROM files WHERE path=?', (old,)).fetchone()
         if row is None:
             return
         values = dict(row)
-        values.update(path=new, name=Path(new).name, status='active')
+        from local_rag.provenance_ids import identity,legacy_source_id
+        values.update(path=new,name=Path(new).name,status='active',source_uid=identity(['copy',copy_token or 'legacy',new]))
         existing = conn.execute('SELECT * FROM files WHERE path=?', (new,)).fetchone()
         if existing is not None:
+            values['source_uid']=existing['source_uid'] or legacy_source_id(new)
             old_chunks = [tuple(r) for r in conn.execute('SELECT ordinal,text,kind,vector FROM chunks WHERE path=? ORDER BY ordinal', (old,))]
             new_chunks = [tuple(r) for r in conn.execute('SELECT ordinal,text,kind,vector FROM chunks WHERE path=? ORDER BY ordinal', (new,))]
-            if all(existing[k] == v for k, v in values.items()) and old_chunks == new_chunks:
+            if all(existing[k]==v for k,v in values.items() if k!='source_uid') and old_chunks==new_chunks:
+                conn.execute('UPDATE files SET source_uid=? WHERE path=?',(values['source_uid'],new));conn.commit()
                 return
             raise ValueError('Destination has a conflicting index entry; manual review required')
         keys = list(values)
@@ -204,7 +207,7 @@ def execute(op, *, batch_id=None):
                 raise ValueError('Source changed during operation; manual review required')
             item = save(item, 'filesystem_done')
             if action != 'mkdir':
-                sync_paths(source, dest, directory=directory, copy=action == 'copy')
+                sync_paths(source,dest,directory=directory,copy=action=='copy',copy_token=item['id'])
             return save(item, 'done')
         except Exception as exc:
             save(item, 'needs_recovery', str(exc))
@@ -224,12 +227,13 @@ def recover():
                         continue
                     target = source
                     if item['action'] == 'copy':
-                        target = dest.parent / '.shelf-undo' / item['id'] / dest.name
+                        target = Path(item['undo_archive_path']) if item.get('undo_archive_path') else dest.parent / '.shelf-undo' / item['id'] / dest.name
                     authorized_local_path(str(target))
                     if dest.exists() or not target.exists() or fingerprint(target) != item.get('after'):
                         raise ValueError('Ambiguous interrupted undo; manual review required')
                     if item['action'] == 'copy':
                         unregister_owned_copy(dest)
+                        item['recovery_path']=str(target)
                     else:
                         sync_paths(dest, target, directory=item['directory'])
                     recovered.append(save(item, 'undone'))
@@ -249,11 +253,32 @@ def recover():
                 if item['action'] != 'mkdir':
                     # Copy sync may have partially completed before a crash. Only
                     # insert paths that are absent; never replace existing rows.
-                    sync_paths(source, dest, directory=item['directory'], copy=item['action'] == 'copy')
+                    sync_paths(source,dest,directory=item['directory'],copy=item['action']=='copy',copy_token=item['id'])
                 recovered.append(save(item, 'done'))
             except Exception as exc:
                 recovered.append(save(item, 'needs_recovery', str(exc)))
     return recovered
+
+
+def _undo_archive_path(item, destination):
+    if item.get('undo_archive_path'):
+        return Path(item['undo_archive_path'])
+    parent=destination.parent
+    # Keep recovery bytes outside folders Shelf created and may later undo.
+    # Never delete archives merely to make an enclosing directory empty.
+    created=[Path(entry['new_path']) for entry in history() if entry['action']=='mkdir' and entry['state'] in {'done','undo_preview'}]
+    enclosing=[folder for folder in created if folder==parent or folder in parent.parents]
+    if enclosing:
+        parent=min(enclosing,key=lambda folder:len(folder.parts)).parent
+    return parent / '.shelf-undo' / item['id'] / destination.name
+
+
+def _validate_restore_destination(path):
+    if path.exists() or path.is_symlink():raise FileExistsError('Original location is occupied; undo refused')
+    prefix=str(path).rstrip('/')+'/'
+    with store.connect() as conn:
+        occupied=conn.execute('SELECT 1 FROM files WHERE path=? OR substr(path,1,?)=? LIMIT 1',(str(path),len(prefix),prefix)).fetchone()
+    if occupied:raise ValueError('Original location has a registry entry; review it before undo')
 
 
 def undo(operation_id, *, confirm=False):
@@ -265,10 +290,17 @@ def undo(operation_id, *, confirm=False):
         authorized_local_path(str(dest))
         if not dest.exists() or (item['action'] != 'mkdir' and fingerprint(dest) != item.get('after')):
             raise ValueError('Destination changed since the operation; undo refused')
+        if item['action'] in {'rename','move'}:
+            authorized_local_path(str(source))
+            _validate_restore_destination(source)
+        archive=_undo_archive_path(item,dest) if item['action']=='copy' else None
+        if archive is not None:
+            authorized_local_path(str(archive))
+            item['undo_archive_path']=str(archive)
         if not confirm:
             save(item, 'undo_preview')
             return {'needs_confirm': True, 'operation_id': operation_id, 'old_path': str(dest),
-                    'new_path': str(source), 'action': 'archive_copy' if item['action'] == 'copy' else 'undo_' + item['action'],
+                    'new_path': str(archive if archive is not None else source), 'action': 'archive_copy' if item['action'] == 'copy' else 'undo_' + item['action'],
                     'condition': 'Created folder is removed only when empty' if item['action'] == 'mkdir' else 'Output must be unchanged'}
         if item['state'] != 'undo_preview':
             raise ValueError('Preview this undo before confirming')
@@ -277,7 +309,7 @@ def undo(operation_id, *, confirm=False):
             if item['action'] == 'mkdir':
                 dest.rmdir()  # Empty only; foreign files are never deleted.
             elif item['action'] == 'copy':
-                archive = dest.parent / '.shelf-undo' / operation_id / dest.name
+                archive = _undo_archive_path(item,dest)
                 authorized_local_path(str(archive))
                 archive.parent.mkdir(parents=True, exist_ok=True)
                 rename_no_replace(dest, archive)

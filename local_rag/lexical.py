@@ -8,6 +8,7 @@ from collections import Counter
 from dataclasses import dataclass
 
 from local_rag.preprocess import char_ngrams, tokenize
+from local_rag.performance import timed
 
 
 @dataclass
@@ -44,13 +45,15 @@ class BM25Index:
         df = self.df.get(term, 0)
         return math.log(1 + (self.N - df + 0.5) / (df + 0.5))
 
+    @timed('keyword_ranking')
     def search(self, query_tokens: list[str], query_ngrams: list[str], k: int = 30) -> list[tuple[str, float, dict]]:
         if not self.docs or not query_tokens:
             return []
         scores = []
         q_ng = set(query_ngrams)
+        query_terms=set(query_tokens)
         for idx, (doc, toks, length) in enumerate(zip(self.docs, self.doc_tokens, self.doc_len)):
-            tf = Counter(toks)
+            tf={term:freq for term in query_terms if (freq:=toks.count(term))} if len(query_terms)<=3 else Counter(toks)
             score = 0.0
             for term in query_tokens:
                 if term not in tf:

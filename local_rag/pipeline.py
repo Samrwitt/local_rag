@@ -455,6 +455,7 @@ def _process_batch(batch: list[DiscoveredFile], counters: dict, *, emit, progres
     workers = max(1, min(effective_process_workers(PROCESS_WORKERS), len(batch)))
 
     def work(item: DiscoveredFile) -> tuple[str, str | None]:
+        if cancelled():return ('cancelled',None)
         wait_while_interactive()
         path = item.path
         try:
@@ -502,7 +503,7 @@ def _process_batch(batch: list[DiscoveredFile], counters: dict, *, emit, progres
             store.record_file_error(str(path), str(exc))
             return ("failed", str(exc))
 
-    # Sequential when single worker; small pool otherwise with per-file timeout.
+    # Sequential when single worker; small pool otherwise with a soft timeout notice.
     if workers == 1:
         outcomes = []
         for item in batch:
@@ -519,18 +520,23 @@ def _process_batch(batch: list[DiscoveredFile], counters: dict, *, emit, progres
             futures = {pool.submit(work, item): item for item in batch}
             for fut, item in list(futures.items()):
                 if cancelled():
-                    break
+                    for pending in futures:pending.cancel()
+                if fut.cancelled():continue
                 emit(f"Reading {item.path.name}")
                 try:
                     outcomes.append((item, fut.result(timeout=PROCESS_TIMEOUT_S)))
                 except FuturesTimeout:
-                    outcomes.append((item, ("failed", f"timeout after {PROCESS_TIMEOUT_S}s")))
-                    store.record_file_error(str(item.path), f"timeout after {PROCESS_TIMEOUT_S}s")
+                    # Threads cannot be killed safely. Drain the current operation and
+                    # report its actual result before declaring the job stopped.
+                    emit(f"Still finishing {item.path.name} after the soft {PROCESS_TIMEOUT_S}s threshold")
+                    try:outcomes.append((item,fut.result()))
+                    except Exception as exc:outcomes.append((item,('failed',str(exc))))
                 except Exception as exc:
                     outcomes.append((item, ("failed", str(exc))))
                     store.record_file_error(str(item.path), str(exc))
 
     for item, (status, err) in outcomes:
+        if status=='cancelled':continue
         if status == "indexed":
             indexed += 1
             counters["processed"] += 1

@@ -21,3 +21,15 @@ Run unit, integration and end-to-end tests using isolated temporary folders and 
 
 ## Metrics
 Discovery coverage, false deletions, duplicate accuracy, OCR CER/WER, geo country/city/distance accuracy and abstention, retrieval Recall@K/MRR/nDCG, intent and constraint accuracy, answer correctness/coherence/readability/citation accuracy, latency and peak RAM. Proposed targets (not measured): >=98% supported indexing, >=90% Recall@10, >=90% typo/broken-English understanding, >=95% citation correctness. Set realistic thresholds after baseline and document deviations. Human review for nontechnical readability.
+
+## General question execution follow-up
+
+Run `tests.test_question_execution` and `tests.test_launcher_environment`, then the complete
+suite. The launcher test executes the actual shell handoff with isolated fake binaries and
+requires no network/models. `scripts/evaluate_general_questions.py` uses an existing local
+runtime and public authored fixtures; `--real-documents` copies actual repository documents.
+Record dataset/code hashes and initial versus regression status. A historical `split=holdout`
+label does not keep cases independent after outputs guide a correction. Minimum words and
+source sets are not semantic correctness. Preserve failed/incomplete actual browser answers,
+including when later independent rename/undo assertions succeed. Human UAT stays pending
+until an actual user performs it. See `reports/general_question_pipeline.md` for current blockers.

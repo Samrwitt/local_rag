@@ -1,0 +1,322 @@
+{
+  "label": "final-source-aligned",
+  "dataset_sha256": "03d23b0164173b75d74acb235d3b79234b85df90ade7ca113cc7b3e4951a1ac7",
+  "split": "holdout",
+  "passed": 4,
+  "cases": 5,
+  "median_seconds": 12.613,
+  "p95_seconds": 28.333,
+  "query_cpu_seconds": 3.923,
+  "query_wall_seconds": 72.94,
+  "peak_python_rss_mib": 245.49609375,
+  "results": [
+    {
+      "id": "final_purpose",
+      "split": "holdout",
+      "checks": {
+        "http_ok": true,
+        "source_set": true,
+        "minimum_aspects": true,
+        "not_abstained": true
+      },
+      "passed": true,
+      "seconds": 18.513,
+      "answer": "The glass discs are separated with a gauze wrap. The wrap prevents their surfaces from rubbing against each other during transport. (packing.txt)",
+      "sources": [
+        "packing.txt"
+      ],
+      "claims": 1,
+      "grounding": {
+        "valid": true,
+        "mode": "reviewed_supported_claims",
+        "inferred": false,
+        "semantic_completeness_verified": false,
+        "support_check": "literal_source_statement_and_model_relevance_review"
+      },
+      "failure": null,
+      "execution": {
+        "version": "bounded-question-v4",
+        "plan": {
+          "objective": "What practical purpose does the gauze wrap serve?",
+          "aspects": [
+            "What practical purpose does the gauze wrap serve?"
+          ],
+          "queries": [],
+          "scope": "relevant",
+          "presentation": "answer"
+        },
+        "calls": 2,
+        "tools": [
+          {
+            "tool": "read",
+            "source": "S1",
+            "refresh": false,
+            "status": "ok",
+            "passages": 1,
+            "complete": true
+          },
+          {
+            "tool": "read",
+            "source": "S2",
+            "refresh": false,
+            "status": "ok",
+            "passages": 1,
+            "complete": true
+          }
+        ],
+        "coverage": {
+          "scoped_files": 2,
+          "inspected_files": 2,
+          "available_windows": 2,
+          "examined_windows": 1,
+          "all_text_read": true,
+          "original_coverage_verified": false,
+          "warnings": []
+        },
+        "model_metrics": [
+          {
+            "time_to_first_token_ms": 6475.905784001952,
+            "prompt_eval_duration": 1517626000,
+            "eval_duration": 5792471000,
+            "eval_count": 84,
+            "load_duration": 4844162219
+          },
+          {
+            "time_to_first_token_ms": 2290.4347509975196,
+            "prompt_eval_duration": 2256452000,
+            "eval_duration": 2638934000,
+            "eval_count": 27,
+            "load_duration": 2695025
+          }
+        ]
+      }
+    },
+    {
+      "id": "final_roles",
+      "split": "holdout",
+      "checks": {
+        "http_ok": true,
+        "source_set": true,
+        "minimum_aspects": true,
+        "not_abstained": true
+      },
+      "passed": true,
+      "seconds": 12.613,
+      "answer": "A specimen may leave the vault only after the curator records its identifier. (vault.txt)\n\nA guard accompanies the specimen throughout the transfer. (vault.txt)",
+      "sources": [
+        "vault.txt"
+      ],
+      "claims": 2,
+      "grounding": {
+        "valid": true,
+        "mode": "reviewed_supported_claims",
+        "inferred": false,
+        "semantic_completeness_verified": false,
+        "support_check": "literal_source_statement_and_model_relevance_review"
+      },
+      "failure": null,
+      "execution": {
+        "version": "bounded-question-v4",
+        "plan": {
+          "objective": "How does a specimen get permission to leave, and who stays with it?",
+          "aspects": [
+            "How does a specimen get permission to leave, and who stays with it?"
+          ],
+          "queries": [],
+          "scope": "relevant",
+          "presentation": "answer"
+        },
+        "calls": 2,
+        "tools": [
+          {
+            "tool": "read",
+            "source": "S1",
+            "refresh": false,
+            "status": "ok",
+            "passages": 1,
+            "complete": true
+          }
+        ],
+        "coverage": {
+          "scoped_files": 1,
+          "inspected_files": 1,
+          "available_windows": 1,
+          "examined_windows": 1,
+          "all_text_read": true,
+          "original_coverage_verified": false,
+          "warnings": []
+        },
+        "model_metrics": [
+          {
+            "time_to_first_token_ms": 831.232281998382,
+            "prompt_eval_duration": 785440000,
+            "eval_duration": 7327376000,
+            "eval_count": 103,
+            "load_duration": 2668984
+          },
+          {
+            "time_to_first_token_ms": 1558.6058090011647,
+            "prompt_eval_duration": 1537780000,
+            "eval_duration": 2830870000,
+            "eval_count": 31,
+            "load_duration": 1372160
+          }
+        ]
+      }
+    },
+    {
+      "id": "final_missing",
+      "split": "holdout",
+      "checks": {
+        "http_ok": true,
+        "source_set": true,
+        "abstain": true
+      },
+      "passed": true,
+      "seconds": 28.333,
+      "answer": "The proposed answer could not be supported by the inspected evidence.",
+      "sources": [],
+      "claims": 0,
+      "grounding": {
+        "valid": true,
+        "mode": "bounded_investigation",
+        "inferred": false,
+        "semantic_completeness_verified": false
+      },
+      "failure": {
+        "reason": "answer_rejected"
+      },
+      "execution": {
+        "version": "bounded-question-v4",
+        "calls": 5,
+        "tools": [
+          {
+            "tool": "read",
+            "source": "S1",
+            "refresh": false,
+            "status": "ok",
+            "passages": 1,
+            "complete": true
+          },
+          {
+            "tool": "read",
+            "source": "S2",
+            "refresh": false,
+            "status": "ok",
+            "passages": 1,
+            "complete": true
+          },
+          {
+            "tool": "search",
+            "matches": 0
+          },
+          {
+            "tool": "search",
+            "matches": 1
+          }
+        ],
+        "coverage": {
+          "scoped_files": 2,
+          "inspected_files": 2,
+          "available_windows": 2,
+          "examined_windows": 1,
+          "all_text_read": true,
+          "original_coverage_verified": false,
+          "warnings": []
+        }
+      }
+    },
+    {
+      "id": "final_amharic",
+      "split": "holdout",
+      "checks": {
+        "http_ok": true,
+        "source_set": true,
+        "minimum_aspects": true,
+        "not_abstained": true
+      },
+      "passed": true,
+      "seconds": 11.786,
+      "answer": "\u12e8\u1218\u12dd\u1308\u1261 \u1263\u1208\u1264\u1275 \u1210\u1293 \u1293\u1275\u1362 (ledger.txt)",
+      "sources": [
+        "ledger.txt"
+      ],
+      "claims": 1,
+      "grounding": {
+        "valid": true,
+        "mode": "reviewed_supported_claims",
+        "inferred": false,
+        "semantic_completeness_verified": false,
+        "support_check": "literal_source_statement_and_model_relevance_review"
+      },
+      "failure": null,
+      "execution": {
+        "version": "bounded-question-v4",
+        "plan": {
+          "objective": "\u12e8\u1218\u12dd\u1308\u1261 \u1263\u1208\u1264\u1275 \u121b\u1295 \u1290\u12cd?",
+          "aspects": [
+            "\u12e8\u1218\u12dd\u1308\u1261 \u1263\u1208\u1264\u1275 \u121b\u1295 \u1290\u12cd?"
+          ],
+          "queries": [],
+          "scope": "relevant",
+          "presentation": "answer"
+        },
+        "calls": 2,
+        "tools": [
+          {
+            "tool": "read",
+            "source": "S1",
+            "refresh": false,
+            "status": "ok",
+            "passages": 1,
+            "complete": true
+          }
+        ],
+        "coverage": {
+          "scoped_files": 1,
+          "inspected_files": 1,
+          "available_windows": 1,
+          "examined_windows": 1,
+          "all_text_read": true,
+          "original_coverage_verified": false,
+          "warnings": []
+        },
+        "model_metrics": [
+          {
+            "time_to_first_token_ms": 1620.5620410000847,
+            "prompt_eval_duration": 1591755000,
+            "eval_duration": 6709369000,
+            "eval_count": 74,
+            "load_duration": 1218379
+          },
+          {
+            "time_to_first_token_ms": 1475.3438539992203,
+            "prompt_eval_duration": 1456651000,
+            "eval_duration": 1928439000,
+            "eval_count": 27,
+            "load_duration": 1307168
+          }
+        ]
+      }
+    },
+    {
+      "id": "final_table_objective",
+      "split": "holdout",
+      "checks": {
+        "http_ok": true,
+        "source_set": false,
+        "minimum_aspects": false,
+        "not_abstained": false
+      },
+      "passed": false,
+      "seconds": 1.675,
+      "answer": "Please specify the source files and destination so Shelf can prepare a preview for confirmation.\n\nSource: readouts.csv",
+      "sources": [],
+      "claims": 0,
+      "grounding": null,
+      "failure": null,
+      "execution": null
+    }
+  ],
+  "limitations": "Public authored probes, one request each. Exact aspects/source sets are minimum checks, not independent human semantic review. Holdout must not drive code or prompt tuning."
+}

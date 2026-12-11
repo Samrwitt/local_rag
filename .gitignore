@@ -51,3 +51,5 @@ vendor/ai-model/_hf/
 # Local Ollama runtimes
 /vendor/ollama/
 /vendor/ollama-new/
+# OCR model weights are local distribution assets, not source files.
+models/**/*.traineddata

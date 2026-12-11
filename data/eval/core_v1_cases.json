@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "privacy": "Public synthetic documents authored for reusable local evaluation; no personal files or values.",
+  "interpretation": "Reference validity is not semantic correctness. Qualitative checks here are minimum factual-aspect checks; human coherence and synthesis review remains required.",
+  "documents": {
+    "weather_notes.txt": {"kind":"text","text":"Station code: WX-740\nSampling interval: 13 minutes\nShelter type: ventilated hood\nThe team sampled three hillside locations. Turbidity fell after rainfall ended. The notes do not establish why it fell."},
+    "study_alpha.pdf": {"kind":"pdf","text":"Study alpha\nReview window: 18 hours\nObservation period: 5 weeks\nMethod: blind review\nThe reviewers excluded three damaged samples."},
+    "study_beta.docx": {"kind":"docx","text":"Study beta\nReview window: 26 hours\nObservation period: 7 weeks\nMethod: paired review\nThe reviewers excluded one damaged sample."},
+    "maintenance.pptx": {"kind":"pptx","slides":["Maintenance log\nComponent name: Intake valve", "Last service date: 2024-05-11", "Next inspection date: 2025-01-18\nReview status: calibration pending"]},
+    "scores.xlsx": {"kind":"xlsx","rows":[["TestID","Group","Score","Year"],["A","North","12","2024"],["B","North","18","2024"],["C","South","24","2025"],["D","South","30","2024"]]},
+    "costs.csv": {"kind":"text","rows":[["Record","Team","Amount","Currency","Year"],["R1","Lab","125.25","USD","2024"],["R2","Lab","74.75","USD","2024"],["S1","Services","300","EUR","2025"],["R3","Lab","50","USD","2025"]]},
+    "sample_card.png": {"kind":"image","text":"Research sample card\nSample code: QX-582\nReview status: accepted\nStorage duration: 11 months"}
+  },
+  "cases": [
+    {"id":"literal_text","files":["weather_notes.txt"],"question":"What is the station code?","contains":["WX-740"],"sources":["weather_notes.txt"]},
+    {"id":"broken_english","files":["weather_notes.txt"],"question":"wat is the sampling interval?","contains":["13 minutes"],"sources":["weather_notes.txt"]},
+    {"id":"missing_budget","files":["weather_notes.txt"],"question":"What is the project budget?","abstain":true,"sources":[]},
+    {"id":"literal_pdf","files":["study_alpha.pdf"],"question":"What is the review window?","contains":["18 hours"],"sources":["study_alpha.pdf"]},
+    {"id":"literal_docx","files":["study_beta.docx"],"question":"What is the observation period?","contains":["7 weeks"],"sources":["study_beta.docx"]},
+    {"id":"late_slide","files":["maintenance.pptx"],"question":"What is the review status?","contains":["calibration pending"],"sources":["maintenance.pptx"]},
+    {"id":"ocr_literal","files":["sample_card.png"],"question":"What is the sample code?","contains":["QX-582"],"sources":["sample_card.png"]},
+    {"id":"decimal","files":[],"question":"0.1 + 0.2","contains":["0.3"],"sources":[]},
+    {"id":"mean","files":["scores.xlsx"],"question":"average Score across all files","expected_results":[{"mean":"21"}],"sources":["scores.xlsx"]},
+    {"id":"filtered_mean","files":["scores.xlsx"],"question":"average Score in 2024","expected_results":[{"mean":"20"}],"sources":["scores.xlsx"]},
+    {"id":"statistics","files":["scores.xlsx"],"question":"statistics of Score across these files","expected_results":[{"mean":"21","population_variance":"45","sample_variance":"60"}],"sources":["scores.xlsx"]},
+    {"id":"frequency","files":["scores.xlsx"],"question":"frequency of Group across all files","expected_results":[{"group":["North"],"frequency":2},{"group":["South"],"frequency":2}],"sources":["scores.xlsx"]},
+    {"id":"mixed_currency","files":["costs.csv"],"question":"total Amount by Team across all files","expected_results":[{"group":["Lab"],"unit_columns":{"currency":"USD"},"sum":"250.00"},{"group":["Services"],"unit_columns":{"currency":"EUR"},"sum":"300"}],"sources":["costs.csv"]},
+    {"id":"filter_then_followup","files":["scores.xlsx"],"turns":["average Score in 2024","what about median?"],"expected_results":[{"median":"18"}],"sources":["scores.xlsx"]},
+    {"id":"unknown_filter","files":["scores.xlsx"],"question":"average Score for selected rural locations","clarify":true},
+    {"id":"filename","files":["study_alpha.pdf","study_beta.docx"],"question":"find study_alpha.pdf","retrieval_only":true,"sources":["study_alpha.pdf"]},
+    {"id":"comparison","files":["study_alpha.pdf","study_beta.docx"],"question":"Compare all these studies by review window and observation period.","mode":"ollama","contains":["18 hours","5 weeks","26 hours","7 weeks"],"sources":["study_alpha.pdf","study_beta.docx"]},
+    {"id":"qualitative_summary","files":["weather_notes.txt"],"question":"Summarize all these field notes, including the observation and its uncertainty.","mode":"ollama","contains":["three hillside locations","Turbidity fell","do not establish why"],"sources":["weather_notes.txt"]},
+    {"id":"multi_document_methods","files":["study_alpha.pdf","study_beta.docx"],"question":"Compare all these studies by review method.","mode":"ollama","contains":["blind review","paired review"],"sources":["study_alpha.pdf","study_beta.docx"]}
+  ]
+}

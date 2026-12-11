@@ -18,6 +18,7 @@ from typing import Any, Callable
 from local_rag.answer import sanitize_untrusted_text
 
 _allowed_paths: ContextVar[frozenset[str] | None] = ContextVar("tool_allowed_paths", default=None)
+_question_context: ContextVar[str] = ContextVar('tool_question_context', default='')
 
 
 def _scope_sql() -> tuple[str, tuple]:
@@ -28,16 +29,18 @@ def _scope_sql() -> tuple[str, tuple]:
     return "path IN (SELECT value FROM json_each(?))", (json.dumps(sorted(paths)),)
 
 
-def scoped_tool_executor(paths: set[str] | None):
+def scoped_tool_executor(paths: set[str] | None, *, question: str = ''):
     """Bind server-selected scope; model arguments cannot widen it."""
     scope = frozenset(paths) if paths is not None else None
 
     def run(name: str, args: dict) -> str:
         token = _allowed_paths.set(scope)
+        question_token = _question_context.set(question)
         try:
             return execute_tool(name, args)
         finally:
             _allowed_paths.reset(token)
+            _question_context.reset(question_token)
 
     return run
 
@@ -356,7 +359,13 @@ def tool_collection_analysis(args: dict) -> str:
     if _allowed_paths.get() is None:
         return "Choose a chat collection before using collection analysis."
     try:
-        result = analyze(AnalysisPlan.model_validate(args), allowed_paths=_allowed_paths.get())
+        from local_rag.collection_analysis import normalized
+        arguments = dict(args)
+        keys = arguments.get('record_keys') or []
+        question = normalized(_question_context.get())
+        if keys and (not re.search(r'\b(deduplicate|duplicates?|unique|distinct)\b',question) or not all(normalized(key) in question for key in keys)):
+            arguments['record_keys'] = []
+        result = analyze(AnalysisPlan.model_validate(arguments), allowed_paths=_allowed_paths.get())
         compact = {'coverage': result['coverage'], 'complete': result['complete'], 'results': result['results'],
                    'answer': result['answer'], 'calculated': result['calculated']}
         encoded = json.dumps(compact, ensure_ascii=False)

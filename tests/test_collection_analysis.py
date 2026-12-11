@@ -178,3 +178,96 @@ class CollectionAnalysisTests(unittest.TestCase):
         self.assertEqual(result['coverage']['missing_values'],1)
         self.assertFalse(result['complete'])
         self.assertEqual(result['sources'][0]['anchors'],['Measurements!B3','Measurements!B4'])
+        natural=try_question('total Value in sheet \"Measurements\" header row 2',allowed_paths={str(path)})
+        self.assertEqual(natural['results'][0]['sum'],'30')
+        self.assertEqual(natural['plan']['header_row'],2)
+
+    def test_filtered_mean_year_missing_and_followup(self):
+        path=self.table('marks.csv',[['Student','Score','Year'],['A','70','2025'],['B','90','2025'],['C','100','2024'],['D','95','']])
+        result=try_question('average Score where Score above 80 in 2025',allowed_paths={path})
+        self.assertEqual(result['results'][0]['mean'],'90')
+        self.assertEqual(result['coverage']['filtered_rows'],2)
+        self.assertEqual(result['coverage']['unknown_filter_rows'],1)
+        self.assertFalse(result['complete'])
+        follow=try_question('median Score?',allowed_paths={path},previous_plan=result['plan'])
+        self.assertEqual(follow['results'][0]['median'],'90')
+        self.assertEqual(len(follow['plan']['filters']),2)
+
+    def test_unresolved_conditions_never_run_unfiltered(self):
+        from local_rag.collection_analysis import interpret_analysis
+        path=self.table('marks.csv',[['Score','City'],['70','London'],['90','Paris']])
+        for question in ['average Score where City is London','average Score for London','average Score above 80 USD',
+                         'average Score between 70 and 90','average Score above 60 and City London']:
+            with self.subTest(question=question):
+                result=try_question(question,allowed_paths={path})
+                self.assertTrue(result['needs_clarification'])
+                self.assertTrue(result['unresolved_filter'])
+                with patch('local_rag.local_ai.call_local_ai',side_effect=AssertionError('must not call model')):
+                    self.assertIs(interpret_analysis(question,result,allowed_paths={path},base_url='http://localhost:11434',model='local'),result)
+
+    def test_named_source_limits_analysis_and_unknown_name_abstains(self):
+        a=self.table('a.csv',[['Score'],['10']]);b=self.table('b.csv',[['Score'],['90']])
+        result=try_question('average Score in a.csv',allowed_paths={a,b})
+        self.assertEqual(result['results'][0]['mean'],'10')
+        self.assertEqual(result['coverage']['selected_files'],1)
+        follow=try_question('median Score',allowed_paths={a,b},previous_plan=result['plan'])
+        self.assertEqual(follow['results'][0]['median'],'10')
+        for question in ['average Score in missing.csv','average Score in a.csv and missing.csv','average Score in data.csv']:
+            result=try_question(question,allowed_paths={a,b})
+            self.assertTrue(result['needs_clarification'])
+
+    def test_typed_filters_preserve_units_and_three_valued_logic(self):
+        from local_rag.record_filters import RecordFilter, matches_filters
+        from local_rag.collection_analysis import number
+        rules=[RecordFilter(field='Amount',op='gt',value='80 USD')]
+        self.assertTrue(matches_filters({'Amount':'90 USD'},rules,'all',number))
+        self.assertIsNone(matches_filters({'Amount':'90 EUR'},rules,'all',number))
+        self.assertIsNone(matches_filters({'Amount':''},rules,'all',number))
+        with self.assertRaises(ValueError):
+            analyze(AnalysisPlan(operation='summary',filters=rules),allowed_paths=set())
+
+    def test_filtered_api_followup_and_unresolved_condition(self):
+        import httpx
+        from local_rag import server
+        a=self.table('a.csv',[['Score','Year'],['10','2025'],['90','2024']])
+        b=self.table('b.csv',[['Score','Year'],['100','2025']])
+        chat=store.create_chat(title='Scoped conditions');store.attach_paths(chat['id'],[a,b])
+        async def ask(question):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=server.app),base_url='http://test') as client:
+                response=await client.post('/api/query',json={'question':question,'chat_id':chat['id'],'mode':'local'})
+                self.assertEqual(response.status_code,200,response.text)
+                return response.json()
+        first=asyncio.run(ask('average Score in a.csv in 2025'))
+        self.assertEqual(first['results'][0]['mean'],'10')
+        follow=asyncio.run(ask('median Score'))
+        self.assertEqual(follow['results'][0]['median'],'10')
+        self.assertEqual(follow['coverage']['selected_files'],1)
+        unknown=asyncio.run(ask('average Score for London'))
+        self.assertTrue(unknown['abstained'])
+        self.assertTrue(unknown['needs_clarification'])
+
+    def test_duplicate_basenames_require_path_disambiguation(self):
+        (self.root/'left').mkdir();(self.root/'right').mkdir()
+        a=self.table('left/marks.csv',[['Score'],['10']])
+        b=self.table('right/marks.csv',[['Score'],['90']])
+        ambiguous=try_question('average Score in marks.csv',allowed_paths={a,b})
+        self.assertTrue(ambiguous['needs_clarification'])
+        result=try_question(f'average Score in "{a}"',allowed_paths={a,b})
+        self.assertEqual(result['results'][0]['mean'],'10')
+
+    def test_filter_bounds_do_not_parse_partial_numbers(self):
+        path=self.table('costs.csv',[['Amount'],['90'],['90000']])
+        result=try_question('average Amount above 80,000',allowed_paths={path})
+        self.assertEqual(result['results'][0]['mean'],'90000')
+        malformed=try_question('average Amount above 80,00',allowed_paths={path})
+        self.assertTrue(malformed['needs_clarification'])
+        huge=try_question('average Amount above '+('9'*300),allowed_paths={path})
+        self.assertTrue(huge['needs_clarification'])
+
+    def test_qualitative_aspect_conjunction_is_not_a_row_predicate(self):
+        path=self.table('notes.csv',[['Note'],['Reference notes']])
+        with store.connect() as conn:
+            conn.execute('INSERT INTO chunks(path,ordinal,text,kind) VALUES (?,0,?,?)',(path,'Acidity is 6.4. Conductivity is 31 units.','text'));conn.commit()
+        result=try_question('Compare all these documents by acidity and conductivity.',allowed_paths={path})
+        self.assertFalse(result.get('needs_clarification',False))
+        self.assertEqual(len(result['results'][0]['passages']),2)

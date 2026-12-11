@@ -10,10 +10,21 @@ import os
 EXTRACTOR_REV = "16"
 
 
+def prefer_native_documents() -> bool:
+    # An explicit deep-parser opt-in wins; otherwise honor the hardware-selected
+    # fast profile instead of loading Docling before native Office/PDF parsers.
+    deep=os.environ.get('SHELF_ENABLE_DOCLING','').strip().lower()
+    if deep in {'1','true','yes','on'}:return False
+    return os.environ.get('SHELF_FAST_INDEX','0').strip().lower() in {'1','true','yes','on'}
+
+
 def extraction_revision(path) -> str:
     from pathlib import Path
-    if Path(path).suffix.lower() in {'.xlsx', '.xlsm'}:
-        return '18-xlsx-format'
+    suffix=Path(path).suffix.lower()
+    mode='fast-native' if prefer_native_documents() else ('docling-off' if os.environ.get('SHELF_ENABLE_DOCLING')=='0' else 'deep-preferred')
+    if suffix in {'.pdf','.docx','.pptx','.xlsx','.xlsm'}:
+        base='20-pptx-paragraphs' if suffix=='.pptx' else ('20-xlsx-format' if suffix in {'.xlsx','.xlsm'} else '20-written-coverage')
+        return base+':'+mode
     return '17-written-coverage' if Path(path).suffix.lower() in {'.pdf', '.docx', '.xlsx', '.xlsm', '.pptx', '.txt', '.md', '.markdown', '.csv', '.json', '.html', '.htm', '.rst', '.log'} else EXTRACTOR_REV
 
 # None / 0 = unlimited discovery. Prefer batching over hard caps.

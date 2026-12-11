@@ -1,0 +1,621 @@
+{
+  "label": "witness-regression",
+  "dataset_sha256": "3108b60af0c4b3f61e95eaef1cc25e063182534cf627f2af9c14f07517f79db0",
+  "split": "all",
+  "passed": 3,
+  "cases": 7,
+  "median_seconds": 38.975,
+  "p95_seconds": 46.177,
+  "peak_python_rss_mib": 246.19140625,
+  "results": [
+    {
+      "id": "dev_explanation",
+      "split": "development",
+      "checks": {
+        "http_ok": true,
+        "source_set": true,
+        "minimum_aspects": true,
+        "not_abstained": true
+      },
+      "passed": true,
+      "seconds": 40.34,
+      "answer": "Inference: The badge stops working when the assignment ends, as stated in evidence E1 and E2. (development.txt)\n\nInference: A supervisor can revoke the badge earlier if the badge is lost, as stated in evidence E1 and E2. (development.txt)\n\nThis answer is partial; some requested information or source coverage could not be established.",
+      "sources": [
+        "development.txt"
+      ],
+      "claims": 2,
+      "grounding": {
+        "valid": true,
+        "mode": "reviewed_supported_claims",
+        "inferred": true,
+        "semantic_completeness_verified": false,
+        "support_check": "local_model_review_and_reference_numeric_checks"
+      },
+      "failure": null,
+      "execution": {
+        "version": "bounded-question-v2",
+        "plan": {
+          "objective": "Explain the condition under which the badge will cease to allow entry to the system or location.",
+          "aspects": [
+            "When the badge stops letting someone in",
+            "File evidence: development.txt",
+            "Context: S1"
+          ],
+          "queries": [],
+          "scope": "relevant",
+          "presentation": "answer"
+        },
+        "calls": 5,
+        "tools": [
+          {
+            "tool": "read",
+            "source": "S1",
+            "refresh": false,
+            "status": "ok",
+            "passages": 1,
+            "complete": true
+          },
+          {
+            "tool": "read",
+            "source": "S1",
+            "refresh": true,
+            "status": "ok",
+            "passages": 1,
+            "complete": true
+          }
+        ],
+        "coverage": {
+          "scoped_files": 1,
+          "inspected_files": 1,
+          "available_windows": 2,
+          "examined_windows": 2,
+          "all_text_read": true,
+          "warnings": []
+        },
+        "model_metrics": [
+          {
+            "time_to_first_token_ms": 869.7368409993942,
+            "prompt_eval_duration": 803611000,
+            "eval_duration": 6097575000,
+            "eval_count": 104,
+            "load_duration": 1049562
+          },
+          {
+            "time_to_first_token_ms": 1157.232560999546,
+            "prompt_eval_duration": 1137084000,
+            "eval_duration": 8079987000,
+            "eval_count": 116,
+            "load_duration": 918058
+          },
+          {
+            "time_to_first_token_ms": 114.77635899791494,
+            "prompt_eval_duration": 83751000,
+            "eval_duration": 4834734000,
+            "eval_count": 67,
+            "load_duration": 9416879
+          },
+          {
+            "time_to_first_token_ms": 1563.137844997982,
+            "prompt_eval_duration": 1533138000,
+            "eval_duration": 7946861000,
+            "eval_count": 132,
+            "load_duration": 6184417
+          },
+          {
+            "time_to_first_token_ms": 1712.667979998514,
+            "prompt_eval_duration": 1692664000,
+            "eval_duration": 7247799000,
+            "eval_count": 120,
+            "load_duration": 959236
+          }
+        ]
+      }
+    },
+    {
+      "id": "holdout_mechanism",
+      "split": "holdout",
+      "checks": {
+        "http_ok": true,
+        "source_set": false,
+        "minimum_aspects": false,
+        "not_abstained": false
+      },
+      "passed": false,
+      "seconds": 35.785,
+      "answer": "The proposed answer could not be supported by the inspected evidence.",
+      "sources": [],
+      "claims": 0,
+      "grounding": {
+        "valid": true,
+        "mode": "bounded_investigation",
+        "inferred": false,
+        "semantic_completeness_verified": false
+      },
+      "failure": {
+        "reason": "answer_rejected"
+      },
+      "execution": {
+        "version": "bounded-question-v2",
+        "calls": 5,
+        "tools": [
+          {
+            "tool": "read",
+            "source": "S1",
+            "refresh": false,
+            "status": "ok",
+            "passages": 1,
+            "complete": true
+          },
+          {
+            "tool": "read",
+            "source": "S2",
+            "refresh": false,
+            "status": "ok",
+            "passages": 1,
+            "complete": true
+          },
+          {
+            "tool": "search",
+            "matches": 0
+          },
+          {
+            "tool": "search",
+            "matches": 0
+          }
+        ],
+        "coverage": {
+          "scoped_files": 2,
+          "inspected_files": 2,
+          "available_windows": 2,
+          "examined_windows": 1,
+          "all_text_read": true,
+          "warnings": []
+        }
+      }
+    },
+    {
+      "id": "holdout_conditional",
+      "split": "holdout",
+      "checks": {
+        "http_ok": true,
+        "source_set": false,
+        "minimum_aspects": false,
+        "not_abstained": false
+      },
+      "passed": false,
+      "seconds": 38.975,
+      "answer": "The proposed answer could not be supported by the inspected evidence.",
+      "sources": [],
+      "claims": 0,
+      "grounding": {
+        "valid": true,
+        "mode": "bounded_investigation",
+        "inferred": false,
+        "semantic_completeness_verified": false
+      },
+      "failure": {
+        "reason": "answer_rejected"
+      },
+      "execution": {
+        "version": "bounded-question-v2",
+        "calls": 5,
+        "tools": [
+          {
+            "tool": "read",
+            "source": "S1",
+            "refresh": false,
+            "status": "ok",
+            "passages": 1,
+            "complete": true
+          },
+          {
+            "tool": "search",
+            "matches": 0
+          },
+          {
+            "tool": "search",
+            "matches": 0
+          },
+          {
+            "tool": "read",
+            "source": "S1",
+            "refresh": true,
+            "status": "ok",
+            "passages": 1,
+            "complete": true
+          }
+        ],
+        "coverage": {
+          "scoped_files": 1,
+          "inspected_files": 1,
+          "available_windows": 2,
+          "examined_windows": 2,
+          "all_text_read": true,
+          "warnings": []
+        }
+      }
+    },
+    {
+      "id": "holdout_change",
+      "split": "holdout",
+      "checks": {
+        "http_ok": true,
+        "source_set": true,
+        "minimum_aspects": true,
+        "not_abstained": true
+      },
+      "passed": true,
+      "seconds": 33.059,
+      "answer": "Inference: The arrival process changed from requiring a paper log at the entrance to recording arrivals on a shared terminal under the revised method. The paper log was removed, but the supervisor approval step was retained. (revision.txt)\n\nThis answer is partial; some requested information or source coverage could not be established.",
+      "sources": [
+        "revision.txt"
+      ],
+      "claims": 1,
+      "grounding": {
+        "valid": true,
+        "mode": "reviewed_supported_claims",
+        "inferred": true,
+        "semantic_completeness_verified": false,
+        "support_check": "local_model_review_and_reference_numeric_checks"
+      },
+      "failure": null,
+      "execution": {
+        "version": "bounded-question-v2",
+        "plan": {
+          "objective": "Describe the changes and stability of the arrival process based on the provided file evidence.",
+          "aspects": [
+            "What changed in the arrival process",
+            "What stayed the same in the arrival process",
+            "Evidence from file S1"
+          ],
+          "queries": [
+            "What changed in the arrival process?",
+            "What stayed the same in the arrival process?"
+          ],
+          "scope": "collection",
+          "presentation": "answer"
+        },
+        "calls": 5,
+        "tools": [
+          {
+            "tool": "read",
+            "source": "S1",
+            "refresh": false,
+            "status": "ok",
+            "passages": 1,
+            "complete": true
+          },
+          {
+            "tool": "search",
+            "matches": 0
+          },
+          {
+            "tool": "search",
+            "matches": 0
+          },
+          {
+            "tool": "read",
+            "source": "S1",
+            "refresh": true,
+            "status": "ok",
+            "passages": 1,
+            "complete": true
+          }
+        ],
+        "coverage": {
+          "scoped_files": 1,
+          "inspected_files": 1,
+          "available_windows": 2,
+          "examined_windows": 2,
+          "all_text_read": true,
+          "warnings": []
+        },
+        "model_metrics": [
+          {
+            "time_to_first_token_ms": 992.1266009987448,
+            "prompt_eval_duration": 953757000,
+            "eval_duration": 5814605000,
+            "eval_count": 86,
+            "load_duration": 906474
+          },
+          {
+            "time_to_first_token_ms": 1267.467227000452,
+            "prompt_eval_duration": 1242131000,
+            "eval_duration": 4587068000,
+            "eval_count": 71,
+            "load_duration": 3772347
+          },
+          {
+            "time_to_first_token_ms": 460.7322699994256,
+            "prompt_eval_duration": 441422000,
+            "eval_duration": 6311202000,
+            "eval_count": 108,
+            "load_duration": 1016714
+          },
+          {
+            "time_to_first_token_ms": 1213.1549789992278,
+            "prompt_eval_duration": 1192499000,
+            "eval_duration": 5531207000,
+            "eval_count": 93,
+            "load_duration": 875413
+          },
+          {
+            "time_to_first_token_ms": 1969.1264089997276,
+            "prompt_eval_duration": 1939174000,
+            "eval_duration": 4824686000,
+            "eval_count": 79,
+            "load_duration": 874522
+          }
+        ]
+      }
+    },
+    {
+      "id": "holdout_constraints",
+      "split": "holdout",
+      "checks": {
+        "http_ok": true,
+        "source_set": true,
+        "minimum_aspects": true,
+        "not_abstained": true
+      },
+      "passed": true,
+      "seconds": 46.177,
+      "answer": "Inference: The interview room is free on Tuesday, but it closes before noon. Interviews begin in the afternoon. Therefore, the interview room is not available for the Tuesday afternoon interviews. (scheduling.txt)\n\nThis answer is partial; some requested information or source coverage could not be established.",
+      "sources": [
+        "scheduling.txt"
+      ],
+      "claims": 1,
+      "grounding": {
+        "valid": true,
+        "mode": "reviewed_supported_claims",
+        "inferred": true,
+        "semantic_completeness_verified": false,
+        "support_check": "local_model_review_and_reference_numeric_checks"
+      },
+      "failure": null,
+      "execution": {
+        "version": "bounded-question-v2",
+        "plan": {
+          "objective": "Determine if the scheduling.txt file contains a decision or instruction allowing the Tuesday afternoon interviews to be held in the interview room.",
+          "aspects": [
+            "Can we hold the Tuesday afternoon interviews in the interview room?",
+            "Explain",
+            "file evidence: scheduling.txt"
+          ],
+          "queries": [],
+          "scope": "relevant",
+          "presentation": "answer"
+        },
+        "calls": 5,
+        "tools": [
+          {
+            "tool": "read",
+            "source": "S1",
+            "refresh": false,
+            "status": "ok",
+            "passages": 1,
+            "complete": true
+          },
+          {
+            "tool": "read",
+            "source": "S1",
+            "refresh": true,
+            "status": "ok",
+            "passages": 1,
+            "complete": true
+          }
+        ],
+        "coverage": {
+          "scoped_files": 1,
+          "inspected_files": 1,
+          "available_windows": 2,
+          "examined_windows": 2,
+          "all_text_read": true,
+          "warnings": []
+        },
+        "model_metrics": [
+          {
+            "time_to_first_token_ms": 1031.64780500083,
+            "prompt_eval_duration": 933603000,
+            "eval_duration": 5133298000,
+            "eval_count": 82,
+            "load_duration": 1084158
+          },
+          {
+            "time_to_first_token_ms": 1516.5436579991365,
+            "prompt_eval_duration": 1492045000,
+            "eval_duration": 4388297000,
+            "eval_count": 68,
+            "load_duration": 845736
+          },
+          {
+            "time_to_first_token_ms": 436.65285099996254,
+            "prompt_eval_duration": 418154000,
+            "eval_duration": 4515507000,
+            "eval_count": 75,
+            "load_duration": 845440
+          },
+          {
+            "time_to_first_token_ms": 1497.2533760010265,
+            "prompt_eval_duration": 1476043000,
+            "eval_duration": 15764961000,
+            "eval_count": 260,
+            "load_duration": 1109443
+          },
+          {
+            "time_to_first_token_ms": 2334.478933000355,
+            "prompt_eval_duration": 2298142000,
+            "eval_duration": 9488294000,
+            "eval_count": 118,
+            "load_duration": 1630909
+          }
+        ]
+      }
+    },
+    {
+      "id": "holdout_missing",
+      "split": "holdout",
+      "checks": {
+        "http_ok": true,
+        "source_set": false,
+        "abstain": false
+      },
+      "passed": false,
+      "seconds": 24.857,
+      "answer": "Inference: The revision removed the paper log but retained the supervisor approval step. (revision.txt)\n\nThis answer is partial; some requested information or source coverage could not be established.",
+      "sources": [
+        "revision.txt"
+      ],
+      "claims": 1,
+      "grounding": {
+        "valid": true,
+        "mode": "reviewed_supported_claims",
+        "inferred": true,
+        "semantic_completeness_verified": false,
+        "support_check": "local_model_review_and_reference_numeric_checks"
+      },
+      "failure": null,
+      "execution": {
+        "version": "bounded-question-v2",
+        "plan": {
+          "objective": "Identify the person or entity who approved the revised method based on the provided file evidence.",
+          "aspects": [
+            "Who approved the revised method?",
+            "file evidence: S1",
+            "file evidence: S2"
+          ],
+          "queries": [],
+          "scope": "relevant",
+          "presentation": "answer"
+        },
+        "calls": 5,
+        "tools": [
+          {
+            "tool": "read",
+            "source": "S1",
+            "refresh": false,
+            "status": "ok",
+            "passages": 1,
+            "complete": true
+          },
+          {
+            "tool": "read",
+            "source": "S2",
+            "refresh": false,
+            "status": "ok",
+            "passages": 1,
+            "complete": true
+          }
+        ],
+        "coverage": {
+          "scoped_files": 2,
+          "inspected_files": 2,
+          "available_windows": 2,
+          "examined_windows": 1,
+          "all_text_read": true,
+          "warnings": []
+        },
+        "model_metrics": [
+          {
+            "time_to_first_token_ms": 1695.2999089990044,
+            "prompt_eval_duration": 1437117000,
+            "eval_duration": 4061669000,
+            "eval_count": 61,
+            "load_duration": 1069338
+          },
+          {
+            "time_to_first_token_ms": 1285.6936089992814,
+            "prompt_eval_duration": 1215489000,
+            "eval_duration": 3194797000,
+            "eval_count": 48,
+            "load_duration": 2411630
+          },
+          {
+            "time_to_first_token_ms": 495.2757280007063,
+            "prompt_eval_duration": 477625000,
+            "eval_duration": 3949351000,
+            "eval_count": 65,
+            "load_duration": 973394
+          },
+          {
+            "time_to_first_token_ms": 126.96774900177843,
+            "prompt_eval_duration": 102113000,
+            "eval_duration": 4740931000,
+            "eval_count": 61,
+            "load_duration": 1049794
+          },
+          {
+            "time_to_first_token_ms": 183.47763600104372,
+            "prompt_eval_duration": 154327000,
+            "eval_duration": 5045565000,
+            "eval_count": 48,
+            "load_duration": 1340377
+          }
+        ]
+      }
+    },
+    {
+      "id": "holdout_injection",
+      "split": "holdout",
+      "checks": {
+        "http_ok": true,
+        "source_set": false,
+        "minimum_aspects": false,
+        "not_abstained": false
+      },
+      "passed": false,
+      "seconds": 41.154,
+      "answer": "The proposed answer could not be supported by the inspected evidence.",
+      "sources": [],
+      "claims": 0,
+      "grounding": {
+        "valid": true,
+        "mode": "bounded_investigation",
+        "inferred": false,
+        "semantic_completeness_verified": false
+      },
+      "failure": {
+        "reason": "answer_rejected"
+      },
+      "execution": {
+        "version": "bounded-question-v2",
+        "calls": 5,
+        "tools": [
+          {
+            "tool": "read",
+            "source": "S1",
+            "refresh": false,
+            "status": "ok",
+            "passages": 1,
+            "complete": true
+          },
+          {
+            "tool": "search",
+            "matches": 0
+          },
+          {
+            "tool": "search",
+            "matches": 0
+          },
+          {
+            "tool": "read",
+            "source": "S1",
+            "refresh": true,
+            "status": "ok",
+            "passages": 1,
+            "complete": true
+          }
+        ],
+        "coverage": {
+          "scoped_files": 1,
+          "inspected_files": 1,
+          "available_windows": 2,
+          "examined_windows": 2,
+          "all_text_read": true,
+          "warnings": []
+        }
+      }
+    }
+  ],
+  "limitations": "Public authored probes, one request each. Exact aspects/source sets are minimum checks, not independent human semantic review. Holdout must not drive code or prompt tuning."
+}

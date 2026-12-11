@@ -1,0 +1,113 @@
+{
+  "seed": {
+    "mode": "selected",
+    "found": 6,
+    "indexed": 6,
+    "unchanged": 0,
+    "skipped": 0,
+    "failed": 0,
+    "registered": 6,
+    "cancelled": false
+  },
+  "idle": {
+    "samples": 20,
+    "median_ms": 8.256,
+    "p95_ms": 10.284,
+    "source_correct": 20,
+    "stage_examples_ms": [
+      {
+        "question_interpretation": 12.192,
+        "document_retrieval": 1.246,
+        "reranking": 0.012,
+        "retrieval": 20.881,
+        "answer_composition": 0.023,
+        "complete_response": 38.852
+      },
+      {
+        "question_interpretation": 3.709,
+        "document_retrieval": 1.317,
+        "reranking": 0.031,
+        "retrieval": 6.729,
+        "answer_composition": 0.019,
+        "complete_response": 8.502
+      }
+    ]
+  },
+  "active_indexing": {
+    "samples": 20,
+    "median_ms": 10.234,
+    "p95_ms": 25.067,
+    "source_correct": 20,
+    "stage_examples_ms": [
+      {
+        "question_interpretation": 9.178,
+        "document_retrieval": 19.511,
+        "reranking": 0.011,
+        "retrieval": 31.613,
+        "answer_composition": 0.022,
+        "complete_response": 33.547
+      },
+      {
+        "question_interpretation": 9.588,
+        "document_retrieval": 2.351,
+        "reranking": 0.025,
+        "retrieval": 15.347,
+        "answer_composition": 0.079,
+        "complete_response": 20.668
+      }
+    ]
+  },
+  "paused_indexing": {
+    "samples": 20,
+    "median_ms": 13.5,
+    "p95_ms": 17.671,
+    "source_correct": 20,
+    "stage_examples_ms": [
+      {
+        "question_interpretation": 7.43,
+        "document_retrieval": 6.256,
+        "reranking": 0.026,
+        "retrieval": 16.006,
+        "answer_composition": 0.041,
+        "complete_response": 20.285
+      },
+      {
+        "question_interpretation": 5.015,
+        "document_retrieval": 1.54,
+        "reranking": 0.034,
+        "retrieval": 9.089,
+        "answer_composition": 0.03,
+        "complete_response": 11.773
+      }
+    ]
+  },
+  "resume_made_progress": true,
+  "cancel_join_seconds": 0.218,
+  "background": {
+    "mode": "selected",
+    "found": 24,
+    "indexed": 2,
+    "unchanged": 0,
+    "skipped": 0,
+    "failed": 0,
+    "registered": 24,
+    "cancelled": true
+  },
+  "progress_updates": 6,
+  "processed_during_workload": 2,
+  "workload_seconds": 3.043,
+  "process_cpu_seconds": 4.736,
+  "process_cpu_percent_one_core": 155.6,
+  "unchanged_reindex": {
+    "mode": "selected",
+    "found": 6,
+    "indexed": 0,
+    "unchanged": 6,
+    "skipped": 0,
+    "failed": 0,
+    "registered": 6,
+    "cancelled": false
+  },
+  "peak_python_rss_mib": 353.26,
+  "limitations": "Small copied-document workload; batch=1; includes intentional pause and cancellation. Not OCR/model-answer concurrency or human responsiveness acceptance."
+}

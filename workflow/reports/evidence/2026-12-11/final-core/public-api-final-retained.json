@@ -1,0 +1,794 @@
+{
+  "dataset_version": 1,
+  "with_model": true,
+  "repetitions": 20,
+  "extraction": {
+    "weather_notes.txt": {
+      "characters": 200,
+      "seconds": 0.002,
+      "warnings": 0
+    },
+    "study_alpha.pdf": {
+      "characters": 130,
+      "seconds": 0.035,
+      "warnings": 0
+    },
+    "study_beta.docx": {
+      "characters": 131,
+      "seconds": 0.001,
+      "warnings": 0
+    },
+    "maintenance.pptx": {
+      "characters": 171,
+      "seconds": 0.001,
+      "warnings": 0
+    },
+    "scores.xlsx": {
+      "characters": 242,
+      "seconds": 0.002,
+      "warnings": 0
+    },
+    "costs.csv": {
+      "characters": 122,
+      "seconds": 0.0,
+      "warnings": 0
+    },
+    "sample_card.png": {
+      "characters": 92,
+      "seconds": 8.237,
+      "warnings": 1,
+      "ocr_accuracy": {
+        "normalized_character_error_rate": 0.0,
+        "normalized_word_error_rate": 0.0,
+        "normalization": "NFKC, casefold, collapsed whitespace",
+        "reference_characters": 92,
+        "reference_words": 13
+      },
+      "ocr_backend": "rapidocr"
+    }
+  },
+  "cases_passed": 19,
+  "cases_run": 19,
+  "metrics": {
+    "minimum_answer_aspects": {
+      "passed": 10,
+      "attempted": 10
+    },
+    "insufficient_evidence": {
+      "passed": 1,
+      "attempted": 1
+    },
+    "clarification": {
+      "passed": 1,
+      "attempted": 1
+    },
+    "quote_fidelity": {
+      "passed": 3,
+      "attempted": 3
+    },
+    "numeric_correctness": {
+      "passed": 6,
+      "attempted": 6
+    },
+    "grounding_contract": {
+      "passed": 17,
+      "attempted": 17
+    },
+    "source_accuracy": {
+      "passed": 18,
+      "attempted": 18
+    }
+  },
+  "results": [
+    {
+      "id": "literal_text",
+      "question": "What is the station code?",
+      "checks": {
+        "minimum_answer_aspects": true,
+        "source_accuracy": true,
+        "grounding_contract": true
+      },
+      "passed": true,
+      "samples": 20,
+      "median_complete_ms": 28.062,
+      "p95_complete_ms": 101.679,
+      "observed_answer": "Your station code is **WX-740**.\n\nSource: weather_notes.txt",
+      "observed_sources": [
+        "weather_notes.txt"
+      ],
+      "timings_ms": {
+        "query_normalization": 0.287,
+        "question_interpretation": 4.816,
+        "analytical_interpretation": 0.581,
+        "vector_index_load": 1.022,
+        "query_embedding": 0.023,
+        "semantic_retrieval": 0.002,
+        "keyword_ranking": 0.051,
+        "legacy_lookup_and_ranking": 0.083,
+        "keyword_database_lookup": 1.512,
+        "document_retrieval": 3.28,
+        "reranking": 0.079,
+        "retrieval": 13.118,
+        "content_inspection": 1.253,
+        "answer_composition": 0.027,
+        "complete_response": 23.642
+      },
+      "inference_metrics": null,
+      "llm_used": false,
+      "llm_cached": null,
+      "model_calls": 0,
+      "cache_hits": 0,
+      "native_inference": [],
+      "answer_incomplete": null,
+      "evidence_coverage": null,
+      "grounding_error": null
+    },
+    {
+      "id": "broken_english",
+      "question": "wat is the sampling interval?",
+      "checks": {
+        "minimum_answer_aspects": true,
+        "source_accuracy": true,
+        "grounding_contract": true
+      },
+      "passed": true,
+      "samples": 20,
+      "median_complete_ms": 31.84,
+      "p95_complete_ms": 63.586,
+      "observed_answer": "The sampling interval is **13 minutes**.\n\nSource: weather_notes.txt",
+      "observed_sources": [
+        "weather_notes.txt"
+      ],
+      "timings_ms": {
+        "query_normalization": 0.294,
+        "question_interpretation": 4.925,
+        "analytical_interpretation": 0.583,
+        "vector_index_load": 1.103,
+        "query_embedding": 0.012,
+        "semantic_retrieval": 0.002,
+        "keyword_ranking": 0.052,
+        "legacy_lookup_and_ranking": 0.088,
+        "keyword_database_lookup": 1.315,
+        "document_retrieval": 3.246,
+        "reranking": 0.029,
+        "retrieval": 11.022,
+        "content_inspection": 1.305,
+        "answer_composition": 0.029,
+        "complete_response": 22.729
+      },
+      "inference_metrics": null,
+      "llm_used": false,
+      "llm_cached": null,
+      "model_calls": 0,
+      "cache_hits": 0,
+      "native_inference": [],
+      "answer_incomplete": null,
+      "evidence_coverage": null,
+      "grounding_error": null
+    },
+    {
+      "id": "missing_budget",
+      "question": "What is the project budget?",
+      "checks": {
+        "source_accuracy": true,
+        "insufficient_evidence": true,
+        "grounding_contract": true
+      },
+      "passed": true,
+      "samples": 20,
+      "median_complete_ms": 30.091,
+      "p95_complete_ms": 41.44,
+      "observed_answer": "I couldn't find enough evidence to determine the requested project budget from the indexed contents of these files.",
+      "observed_sources": [],
+      "timings_ms": {
+        "query_normalization": 0.504,
+        "question_interpretation": 6.459,
+        "analytical_interpretation": 0.852,
+        "vector_index_load": 1.059,
+        "query_embedding": 0.012,
+        "semantic_retrieval": 0.002,
+        "keyword_ranking": 0.046,
+        "legacy_lookup_and_ranking": 0.101,
+        "keyword_database_lookup": 1.214,
+        "document_retrieval": 2.976,
+        "reranking": 0.015,
+        "retrieval": 12.035,
+        "content_inspection": 0.896,
+        "answer_composition": 0.028,
+        "complete_response": 24.492
+      },
+      "inference_metrics": null,
+      "llm_used": false,
+      "llm_cached": null,
+      "model_calls": 0,
+      "cache_hits": 0,
+      "native_inference": [],
+      "answer_incomplete": true,
+      "evidence_coverage": null,
+      "grounding_error": null
+    },
+    {
+      "id": "literal_pdf",
+      "question": "What is the review window?",
+      "checks": {
+        "minimum_answer_aspects": true,
+        "source_accuracy": true,
+        "grounding_contract": true
+      },
+      "passed": true,
+      "samples": 20,
+      "median_complete_ms": 34.002,
+      "p95_complete_ms": 55.256,
+      "observed_answer": "The review window is **18 hours**.\n\nSource: study_alpha.pdf",
+      "observed_sources": [
+        "study_alpha.pdf"
+      ],
+      "timings_ms": {
+        "query_normalization": 0.36,
+        "question_interpretation": 6.207,
+        "analytical_interpretation": 0.709,
+        "vector_index_load": 1.286,
+        "query_embedding": 0.022,
+        "semantic_retrieval": 0.002,
+        "keyword_ranking": 0.054,
+        "legacy_lookup_and_ranking": 0.094,
+        "keyword_database_lookup": 1.99,
+        "document_retrieval": 4.121,
+        "reranking": 0.059,
+        "retrieval": 13.637,
+        "content_inspection": 1.882,
+        "answer_composition": 0.035,
+        "complete_response": 29.548
+      },
+      "inference_metrics": null,
+      "llm_used": false,
+      "llm_cached": null,
+      "model_calls": 0,
+      "cache_hits": 0,
+      "native_inference": [],
+      "answer_incomplete": null,
+      "evidence_coverage": null,
+      "grounding_error": null
+    },
+    {
+      "id": "literal_docx",
+      "question": "What is the observation period?",
+      "checks": {
+        "minimum_answer_aspects": true,
+        "source_accuracy": true,
+        "grounding_contract": true
+      },
+      "passed": true,
+      "samples": 20,
+      "median_complete_ms": 26.287,
+      "p95_complete_ms": 34.756,
+      "observed_answer": "The observation period is **7 weeks**.\n\nSource: study_beta.docx",
+      "observed_sources": [
+        "study_beta.docx"
+      ],
+      "timings_ms": {
+        "query_normalization": 0.29,
+        "question_interpretation": 5.133,
+        "analytical_interpretation": 0.533,
+        "vector_index_load": 0.995,
+        "query_embedding": 0.011,
+        "semantic_retrieval": 0.002,
+        "keyword_ranking": 0.049,
+        "legacy_lookup_and_ranking": 0.093,
+        "keyword_database_lookup": 1.131,
+        "document_retrieval": 3.115,
+        "reranking": 0.014,
+        "retrieval": 11.306,
+        "content_inspection": 1.179,
+        "answer_composition": 0.027,
+        "complete_response": 20.177
+      },
+      "inference_metrics": null,
+      "llm_used": false,
+      "llm_cached": null,
+      "model_calls": 0,
+      "cache_hits": 0,
+      "native_inference": [],
+      "answer_incomplete": null,
+      "evidence_coverage": null,
+      "grounding_error": null
+    },
+    {
+      "id": "late_slide",
+      "question": "What is the review status?",
+      "checks": {
+        "minimum_answer_aspects": true,
+        "source_accuracy": true,
+        "grounding_contract": true
+      },
+      "passed": true,
+      "samples": 20,
+      "median_complete_ms": 23.467,
+      "p95_complete_ms": 30.331,
+      "observed_answer": "The review status is **calibration pending**.\n\nSource: maintenance.pptx",
+      "observed_sources": [
+        "maintenance.pptx"
+      ],
+      "timings_ms": {
+        "query_normalization": 0.281,
+        "question_interpretation": 4.564,
+        "analytical_interpretation": 0.776,
+        "vector_index_load": 1.024,
+        "query_embedding": 0.011,
+        "semantic_retrieval": 0.002,
+        "keyword_ranking": 0.047,
+        "legacy_lookup_and_ranking": 0.087,
+        "keyword_database_lookup": 1.16,
+        "document_retrieval": 2.843,
+        "reranking": 0.014,
+        "retrieval": 9.799,
+        "content_inspection": 1.298,
+        "answer_composition": 0.028,
+        "complete_response": 24.205
+      },
+      "inference_metrics": null,
+      "llm_used": false,
+      "llm_cached": null,
+      "model_calls": 0,
+      "cache_hits": 0,
+      "native_inference": [],
+      "answer_incomplete": null,
+      "evidence_coverage": null,
+      "grounding_error": null
+    },
+    {
+      "id": "ocr_literal",
+      "question": "What is the sample code?",
+      "checks": {
+        "minimum_answer_aspects": true,
+        "source_accuracy": true,
+        "grounding_contract": true
+      },
+      "passed": true,
+      "samples": 20,
+      "median_complete_ms": 22.272,
+      "p95_complete_ms": 27.963,
+      "observed_answer": "Your sample code is **QX-582**.\n\nSource: sample_card.png",
+      "observed_sources": [
+        "sample_card.png"
+      ],
+      "timings_ms": {
+        "query_normalization": 0.259,
+        "question_interpretation": 3.897,
+        "analytical_interpretation": 0.502,
+        "vector_index_load": 1.068,
+        "query_embedding": 0.011,
+        "semantic_retrieval": 0.002,
+        "keyword_ranking": 0.038,
+        "legacy_lookup_and_ranking": 0.075,
+        "keyword_database_lookup": 1.419,
+        "document_retrieval": 3.151,
+        "reranking": 0.015,
+        "retrieval": 8.769,
+        "content_inspection": 1.133,
+        "answer_composition": 0.027,
+        "complete_response": 19.278
+      },
+      "inference_metrics": null,
+      "llm_used": false,
+      "llm_cached": null,
+      "model_calls": 0,
+      "cache_hits": 0,
+      "native_inference": [],
+      "answer_incomplete": null,
+      "evidence_coverage": null,
+      "grounding_error": null
+    },
+    {
+      "id": "decimal",
+      "question": "0.1 + 0.2",
+      "checks": {
+        "minimum_answer_aspects": true,
+        "source_accuracy": true,
+        "grounding_contract": true
+      },
+      "passed": true,
+      "samples": 20,
+      "median_complete_ms": 7.548,
+      "p95_complete_ms": 9.674,
+      "observed_answer": "0.3",
+      "observed_sources": [],
+      "timings_ms": {
+        "analytical_interpretation": 0.11,
+        "complete_response": 8.162
+      },
+      "inference_metrics": null,
+      "llm_used": false,
+      "llm_cached": null,
+      "model_calls": 0,
+      "cache_hits": 0,
+      "native_inference": [],
+      "answer_incomplete": null,
+      "evidence_coverage": null,
+      "grounding_error": null
+    },
+    {
+      "id": "mean",
+      "question": "average Score across all files",
+      "checks": {
+        "source_accuracy": true,
+        "numeric_correctness": true,
+        "grounding_contract": true
+      },
+      "passed": true,
+      "samples": 20,
+      "median_complete_ms": 18.629,
+      "p95_complete_ms": 20.011,
+      "observed_answer": "Mean of Score across 1 files:\n\u2022 All records: mean: 21\nCoverage: 1/1 selected files; 4 rows; 0 exact file copies excluded. Only exact file copies were deduplicated; records without a chosen ID may still repeat.",
+      "observed_sources": [
+        "scores.xlsx"
+      ],
+      "timings_ms": {
+        "query_normalization": 0.02,
+        "question_interpretation": 0.638,
+        "analytical_execution": 5.362,
+        "analytical_interpretation": 10.054,
+        "complete_response": 16.14
+      },
+      "inference_metrics": null,
+      "llm_used": false,
+      "llm_cached": null,
+      "model_calls": 0,
+      "cache_hits": 0,
+      "native_inference": [],
+      "answer_incomplete": null,
+      "evidence_coverage": null,
+      "grounding_error": null
+    },
+    {
+      "id": "filtered_mean",
+      "question": "average Score in 2024",
+      "checks": {
+        "source_accuracy": true,
+        "numeric_correctness": true,
+        "grounding_contract": true
+      },
+      "passed": true,
+      "samples": 20,
+      "median_complete_ms": 19.883,
+      "p95_complete_ms": 24.948,
+      "observed_answer": "Mean of Score across 1 files:\n\u2022 All records: mean: 20\nCoverage: 1/1 selected files; 4 rows; 0 exact file copies excluded. 1 rows did not match the filters; 0 could not be evaluated. Only exact file copies were deduplicated; records without a chosen ID may still repeat.",
+      "observed_sources": [
+        "scores.xlsx"
+      ],
+      "timings_ms": {
+        "query_normalization": 0.019,
+        "question_interpretation": 0.727,
+        "analytical_execution": 4.039,
+        "analytical_interpretation": 9.465,
+        "complete_response": 19.086
+      },
+      "inference_metrics": null,
+      "llm_used": false,
+      "llm_cached": null,
+      "model_calls": 0,
+      "cache_hits": 0,
+      "native_inference": [],
+      "answer_incomplete": null,
+      "evidence_coverage": null,
+      "grounding_error": null
+    },
+    {
+      "id": "statistics",
+      "question": "statistics of Score across these files",
+      "checks": {
+        "source_accuracy": true,
+        "numeric_correctness": true,
+        "grounding_contract": true
+      },
+      "passed": true,
+      "samples": 20,
+      "median_complete_ms": 20.175,
+      "p95_complete_ms": 26.328,
+      "observed_answer": "Statistics of Score across 1 files:\n\u2022 All records: count: 4, sum: 84, mean: 21, median: 21, min: 12, max: 30, population_variance: 45, population_stddev: 6.708203932499369089227521006193828706321855078834577172812691736231562776913414698243243225136346824908524528452321350512759803173341221590759080364600358126600334519575637497433829935967919569741607284051252601355010270177242193326259297617291757777881687, sample_variance: 60, sample_stddev: 7.745966692414833770358530799564799221665843410583181653175147532226966183873958067038574753717347035832604413721899294026379080878327299231359783492242407022137509582026987162567839062457778585131692834056125018386346825319729636910929257102631880525235345\nCoverage: 1/1 selected files; 4 rows; 0 exact file copies excluded. Only exact file copies were deduplicated; records without a chosen ID may still repeat.",
+      "observed_sources": [
+        "scores.xlsx"
+      ],
+      "timings_ms": {
+        "query_normalization": 0.03,
+        "question_interpretation": 0.677,
+        "analytical_execution": 4.016,
+        "analytical_interpretation": 8.752,
+        "complete_response": 15.009
+      },
+      "inference_metrics": null,
+      "llm_used": false,
+      "llm_cached": null,
+      "model_calls": 0,
+      "cache_hits": 0,
+      "native_inference": [],
+      "answer_incomplete": null,
+      "evidence_coverage": null,
+      "grounding_error": null
+    },
+    {
+      "id": "frequency",
+      "question": "frequency of Group across all files",
+      "checks": {
+        "source_accuracy": true,
+        "numeric_correctness": true,
+        "grounding_contract": true
+      },
+      "passed": true,
+      "samples": 20,
+      "median_complete_ms": 21.065,
+      "p95_complete_ms": 41.992,
+      "observed_answer": "Frequency of Group across 1 files:\n\u2022 North: frequency: 2\n\u2022 South: frequency: 2\nCoverage: 1/1 selected files; 4 rows; 0 exact file copies excluded. Only exact file copies were deduplicated; records without a chosen ID may still repeat.",
+      "observed_sources": [
+        "scores.xlsx"
+      ],
+      "timings_ms": {
+        "query_normalization": 0.019,
+        "question_interpretation": 0.628,
+        "analytical_execution": 3.895,
+        "analytical_interpretation": 8.503,
+        "complete_response": 18.328
+      },
+      "inference_metrics": null,
+      "llm_used": false,
+      "llm_cached": null,
+      "model_calls": 0,
+      "cache_hits": 0,
+      "native_inference": [],
+      "answer_incomplete": null,
+      "evidence_coverage": null,
+      "grounding_error": null
+    },
+    {
+      "id": "mixed_currency",
+      "question": "total Amount by Team across all files",
+      "checks": {
+        "source_accuracy": true,
+        "numeric_correctness": true,
+        "grounding_contract": true
+      },
+      "passed": true,
+      "samples": 20,
+      "median_complete_ms": 19.147,
+      "p95_complete_ms": 22.077,
+      "observed_answer": "Sum of Amount across 1 files:\n\u2022 Lab: sum: 250.00 [USD]\n\u2022 Services: sum: 300 [EUR]\nCoverage: 1/1 selected files; 4 rows; 0 exact file copies excluded. Only exact file copies were deduplicated; records without a chosen ID may still repeat.",
+      "observed_sources": [
+        "costs.csv"
+      ],
+      "timings_ms": {
+        "query_normalization": 0.017,
+        "question_interpretation": 0.68,
+        "analytical_execution": 4.487,
+        "analytical_interpretation": 9.646,
+        "complete_response": 16.868
+      },
+      "inference_metrics": null,
+      "llm_used": false,
+      "llm_cached": null,
+      "model_calls": 0,
+      "cache_hits": 0,
+      "native_inference": [],
+      "answer_incomplete": null,
+      "evidence_coverage": null,
+      "grounding_error": null
+    },
+    {
+      "id": "filter_then_followup",
+      "question": [
+        "average Score in 2024",
+        "what about median?"
+      ],
+      "checks": {
+        "source_accuracy": true,
+        "numeric_correctness": true,
+        "grounding_contract": true
+      },
+      "passed": true,
+      "samples": 40,
+      "median_complete_ms": 18.905,
+      "p95_complete_ms": 23.702,
+      "observed_answer": "Median of Score across 1 files:\n\u2022 All records: median: 18\nCoverage: 1/1 selected files; 4 rows; 0 exact file copies excluded. 1 rows did not match the filters; 0 could not be evaluated. Only exact file copies were deduplicated; records without a chosen ID may still repeat.",
+      "observed_sources": [
+        "scores.xlsx"
+      ],
+      "timings_ms": {
+        "query_normalization": 0.016,
+        "question_interpretation": 0.426,
+        "analytical_execution": 4.053,
+        "analytical_interpretation": 9.287,
+        "complete_response": 14.706
+      },
+      "inference_metrics": null,
+      "llm_used": false,
+      "llm_cached": null,
+      "model_calls": 0,
+      "cache_hits": 0,
+      "native_inference": [],
+      "answer_incomplete": null,
+      "evidence_coverage": null,
+      "grounding_error": null
+    },
+    {
+      "id": "unknown_filter",
+      "question": "average Score for selected rural locations",
+      "checks": {
+        "clarification": true
+      },
+      "passed": true,
+      "samples": 20,
+      "median_complete_ms": 13.423,
+      "p95_complete_ms": 15.749,
+      "observed_answer": "Please clarify the row conditions. No unfiltered calculation was performed.",
+      "observed_sources": [],
+      "timings_ms": {
+        "query_normalization": 0.018,
+        "question_interpretation": 0.607,
+        "analytical_interpretation": 6.59,
+        "complete_response": 13.763
+      },
+      "inference_metrics": null,
+      "llm_used": false,
+      "llm_cached": null,
+      "model_calls": 0,
+      "cache_hits": 0,
+      "native_inference": [],
+      "answer_incomplete": null,
+      "evidence_coverage": null,
+      "grounding_error": null
+    },
+    {
+      "id": "filename",
+      "question": "find study_alpha.pdf",
+      "checks": {
+        "source_accuracy": true
+      },
+      "passed": true,
+      "samples": 20,
+      "median_complete_ms": 29.714,
+      "p95_complete_ms": 35.931,
+      "observed_answer": "Here\u2019s the best match I found: a PDF called \u201cstudy_alpha.pdf\u201d in your shelf_public_eval_w3xwalda folder. You can open it below.",
+      "observed_sources": [
+        "study_alpha.pdf"
+      ],
+      "timings_ms": {
+        "query_normalization": 0.483,
+        "question_interpretation": 8.084,
+        "analytical_interpretation": 0.783,
+        "document_retrieval": 1.587,
+        "reranking": 0.033,
+        "retrieval": 15.79,
+        "answer_composition": 0.054,
+        "complete_response": 69.419
+      },
+      "inference_metrics": null,
+      "llm_used": false,
+      "llm_cached": null,
+      "model_calls": 0,
+      "cache_hits": 0,
+      "native_inference": [],
+      "answer_incomplete": null,
+      "evidence_coverage": null,
+      "grounding_error": null
+    },
+    {
+      "id": "comparison",
+      "question": "Compare all these studies by review window and observation period.",
+      "checks": {
+        "minimum_answer_aspects": true,
+        "source_accuracy": true,
+        "grounding_contract": true,
+        "quote_fidelity": true
+      },
+      "passed": true,
+      "samples": 20,
+      "median_complete_ms": 22.59,
+      "p95_complete_ms": 32.784,
+      "observed_answer": "Comparison of the stated attributes:\nStated in the selected sources:\nstudy_alpha.pdf: \u201cReview window: 18 hours\u201d \u201cObservation period: 5 weeks\u201d\nstudy_beta.docx: \u201cReview window: 26 hours\u201d \u201cObservation period: 7 weeks\u201d",
+      "observed_sources": [
+        "study_alpha.pdf",
+        "study_beta.docx"
+      ],
+      "timings_ms": {
+        "query_normalization": 0.052,
+        "question_interpretation": 2.048,
+        "answer_composition": 0.169,
+        "analytical_execution": 5.637,
+        "analytical_interpretation": 8.132,
+        "complete_response": 16.427
+      },
+      "inference_metrics": null,
+      "llm_used": false,
+      "llm_cached": null,
+      "model_calls": 0,
+      "cache_hits": 0,
+      "native_inference": [],
+      "answer_incomplete": null,
+      "evidence_coverage": null,
+      "grounding_error": null
+    },
+    {
+      "id": "qualitative_summary",
+      "question": "Summarize all these field notes, including the observation and its uncertainty.",
+      "checks": {
+        "minimum_answer_aspects": true,
+        "source_accuracy": true,
+        "grounding_contract": true,
+        "quote_fidelity": true
+      },
+      "passed": true,
+      "samples": 20,
+      "median_complete_ms": 17.144,
+      "p95_complete_ms": 30.277,
+      "observed_answer": "Source-grounded summary (original wording):\nStated in the selected sources:\nweather_notes.txt: \u201cStation code: WX-740\u201d \u201cSampling interval: 13 minutes\u201d \u201cShelter type: ventilated hood\u201d \u201cThe team sampled three hillside locations.\u201d \u201cTurbidity fell after rainfall ended.\u201d \u201cThe notes do not establish why it fell.\u201d",
+      "observed_sources": [
+        "weather_notes.txt"
+      ],
+      "timings_ms": {
+        "query_normalization": 0.041,
+        "question_interpretation": 1.826,
+        "content_inspection": 0.163,
+        "answer_composition": 0.169,
+        "analytical_execution": 3.763,
+        "analytical_interpretation": 5.965,
+        "complete_response": 11.951
+      },
+      "inference_metrics": null,
+      "llm_used": false,
+      "llm_cached": null,
+      "model_calls": 0,
+      "cache_hits": 0,
+      "native_inference": [],
+      "answer_incomplete": null,
+      "evidence_coverage": {
+        "available_passages": 6,
+        "scored_passages": 6,
+        "selected_passages": 6,
+        "available_files": 1,
+        "represented_files": 1,
+        "word_budget": 300
+      },
+      "grounding_error": null
+    },
+    {
+      "id": "multi_document_methods",
+      "question": "Compare all these studies by review method.",
+      "checks": {
+        "minimum_answer_aspects": true,
+        "source_accuracy": true,
+        "grounding_contract": true,
+        "quote_fidelity": true
+      },
+      "passed": true,
+      "samples": 20,
+      "median_complete_ms": 15.484,
+      "p95_complete_ms": 21.371,
+      "observed_answer": "Comparison of the stated attributes:\nStated in the selected sources:\nstudy_alpha.pdf: \u201cMethod: blind review\u201d\nstudy_beta.docx: \u201cMethod: paired review\u201d",
+      "observed_sources": [
+        "study_alpha.pdf",
+        "study_beta.docx"
+      ],
+      "timings_ms": {
+        "query_normalization": 0.092,
+        "question_interpretation": 2.371,
+        "answer_composition": 0.212,
+        "analytical_execution": 6.909,
+        "analytical_interpretation": 9.163,
+        "complete_response": 17.626
+      },
+      "inference_metrics": null,
+      "llm_used": false,
+      "llm_cached": null,
+      "model_calls": 0,
+      "cache_hits": 0,
+      "native_inference": [],
+      "answer_incomplete": null,
+      "evidence_coverage": null,
+      "grounding_error": null
+    }
+  ],
+  "query_workload_seconds": 10.408,
+  "query_cpu_seconds": 13.093,
+  "query_cpu_percent_one_core": 125.8,
+  "peak_python_rss_mib": 503.8,
+  "limitations": "Authored public fixtures, native extraction and actual query API. Minimum factual checks do not measure broad semantic/human quality. OCR image is a generated card, not an actual private photograph. Cached model results are labeled separately."
+}

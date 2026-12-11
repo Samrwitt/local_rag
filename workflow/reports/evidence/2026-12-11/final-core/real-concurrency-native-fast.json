@@ -1,0 +1,135 @@
+{
+  "selected_files": 167,
+  "distinct_file_contents": 163,
+  "selected_kinds": {
+    "text": 100,
+    "docx": 30,
+    "pdf": 27,
+    "image": 10
+  },
+  "copied_bytes": 16399783,
+  "seed": {
+    "mode": "selected",
+    "found": 3,
+    "indexed": 3,
+    "unchanged": 0,
+    "skipped": 0,
+    "failed": 0,
+    "registered": 3,
+    "cancelled": false
+  },
+  "idle": {
+    "search": {
+      "samples": 20,
+      "median_ms": 21.337,
+      "p95_ms": 26.607,
+      "correct": 20
+    },
+    "written": {
+      "samples": 20,
+      "median_ms": 28.093,
+      "p95_ms": 43.885,
+      "correct": 20
+    },
+    "analysis": {
+      "samples": 20,
+      "median_ms": 20.069,
+      "p95_ms": 23.897,
+      "correct": 20
+    },
+    "navigation": {
+      "samples": 20,
+      "median_ms": 3.476,
+      "p95_ms": 3.619,
+      "correct": 20
+    }
+  },
+  "active_indexing": {
+    "search": {
+      "samples": 20,
+      "median_ms": 20.679,
+      "p95_ms": 54.519,
+      "correct": 20
+    },
+    "written": {
+      "samples": 20,
+      "median_ms": 26.29,
+      "p95_ms": 41.906,
+      "correct": 20
+    },
+    "analysis": {
+      "samples": 20,
+      "median_ms": 16.141,
+      "p95_ms": 34.47,
+      "correct": 20
+    },
+    "navigation": {
+      "samples": 20,
+      "median_ms": 3.264,
+      "p95_ms": 4.957,
+      "correct": 20
+    }
+  },
+  "paused_indexing": {
+    "search": {
+      "samples": 20,
+      "median_ms": 13.998,
+      "p95_ms": 21.006,
+      "correct": 20
+    },
+    "written": {
+      "samples": 20,
+      "median_ms": 16.604,
+      "p95_ms": 23.66,
+      "correct": 20
+    },
+    "analysis": {
+      "samples": 20,
+      "median_ms": 10.225,
+      "p95_ms": 13.123,
+      "correct": 20
+    },
+    "navigation": {
+      "samples": 20,
+      "median_ms": 2.319,
+      "p95_ms": 3.272,
+      "correct": 20
+    }
+  },
+  "resume_made_progress": true,
+  "cancel_join_seconds": 0.24,
+  "intentional_pause_seconds": 0.925,
+  "jobs": {
+    "first_job": {
+      "mode": "selected",
+      "found": 167,
+      "indexed": 4,
+      "unchanged": 0,
+      "skipped": 0,
+      "failed": 0,
+      "registered": 167,
+      "cancelled": true
+    },
+    "incremental_restart": {
+      "mode": "selected",
+      "found": 167,
+      "indexed": 163,
+      "unchanged": 4,
+      "skipped": 0,
+      "failed": 0,
+      "registered": 167,
+      "cancelled": false
+    }
+  },
+  "incremental_restart_timed_out": false,
+  "native_indexed_paths": 167,
+  "native_chunks": 770,
+  "progress_callbacks": 179,
+  "api_progress_observed": true,
+  "workload_seconds": 119.274,
+  "effective_files_per_second": 1.4,
+  "process_cpu_seconds": 335.376,
+  "process_cpu_percent_one_core": 281.2,
+  "peak_python_rss_mib": 1570.61,
+  "limitations": "Authorized private originals copied read-only; aggregate output only. Effective throughput includes interactive requests, pause, cancellation and incremental restart. Process CPU/RSS exclude an external model runtime. No human UI responsiveness or OCR ground truth claim."
+}

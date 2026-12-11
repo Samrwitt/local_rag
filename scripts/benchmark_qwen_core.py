@@ -2,6 +2,8 @@
 No pulls/installations. This measures model inference, not complete desktop latency.
 """
 import json
+import os
+import re
 import statistics
 import time
 from urllib.request import Request, urlopen
@@ -13,7 +15,10 @@ def post(url, body, timeout=45):
 
 
 def main():
-    host='http://127.0.0.1:11435'; model='qwen3.5:0.8b'
+    host=os.environ.get('SHELF_BENCHMARK_OLLAMA_URL','http://127.0.0.1:11435').rstrip('/')
+    from local_rag.inference_access import validate_inference_url
+    validate_inference_url(host)
+    model='qwen3.5:0.8b'
     with urlopen(host+'/api/tags',timeout=2) as response:
         if model not in [m['name'] for m in json.load(response).get('models',[])]:
             raise SystemExit('Existing benchmark model unavailable; no download attempted')
@@ -44,11 +49,11 @@ def main():
         else:passed=any(word in lower for word in ['not provided','not specified','no budget','not include','not mentioned','not explicitly stated','no information',"doesn't",'cannot determine'])
         results.append({'case':i+1,'cold':i==0,'ttft_seconds':round(first,3) if first else None,
                         'complete_seconds':round(time.perf_counter()-start,3),'minimal_fact_check_passed':passed,
-                        'answer':answer,'comparison_citations_complete': all(hit['name'] in answer for hit in hits) if i==2 else None,'load_seconds':round(final.get('load_duration',0)/1e9,3),
+                        'answer':answer,'comparison_meaning_check': (passed and bool(re.search(r'retention',lower)) and 'right to terminate' not in lower and 'terminate after' not in lower) if i==2 else None,'comparison_citations_complete': all(hit['name'] in answer for hit in hits) if i==2 else None,'load_seconds':round(final.get('load_duration',0)/1e9,3),
                         'prompt_eval_seconds':round(final.get('prompt_eval_duration',0)/1e9,3),
                         'generation_seconds':round(final.get('eval_duration',0)/1e9,3),
                         'output_tokens':final.get('eval_count')})
-    print(json.dumps({'model':model,'runtime':'existing bundled Ollama on loopback 11435',
+    print(json.dumps({'model':model,'runtime':host,
                       'output_limit':128,'cases':results,
                       'limitations':'Four synthetic evidence cases; lexical fact checks are not human quality/citation validation. No p95 or full-system peak RAM claim.'},indent=2))
 

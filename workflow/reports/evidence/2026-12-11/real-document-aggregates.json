@@ -1,0 +1,119 @@
+{
+  "files_by_kind": {
+    "pdf": 2,
+    "docx": 2,
+    "pptx": 2,
+    "xlsx": 2,
+    "image": 2
+  },
+  "cases": [
+    {
+      "kind": "pdf",
+      "characters": 7520,
+      "seconds": 0.023,
+      "warnings": 0,
+      "text_available": true,
+      "literal_field_check": {
+        "attempted": true,
+        "http_ok": true,
+        "expected_value_present": true,
+        "field_kind": "generic",
+        "expected_prefix_present": true,
+        "answer_incomplete": false,
+        "source_present": true
+      }
+    },
+    {
+      "kind": "pdf",
+      "characters": 4538,
+      "seconds": 0.035,
+      "warnings": 0,
+      "text_available": true,
+      "literal_field_check": {
+        "attempted": false
+      }
+    },
+    {
+      "kind": "docx",
+      "characters": 1842,
+      "seconds": 0.002,
+      "warnings": 0,
+      "text_available": true,
+      "literal_field_check": {
+        "attempted": false
+      }
+    },
+    {
+      "kind": "docx",
+      "characters": 2960,
+      "seconds": 0.006,
+      "warnings": 0,
+      "text_available": true,
+      "literal_field_check": {
+        "attempted": true,
+        "http_ok": true,
+        "expected_value_present": true,
+        "field_kind": "generic",
+        "expected_prefix_present": true,
+        "answer_incomplete": false,
+        "source_present": true
+      }
+    },
+    {
+      "kind": "pptx",
+      "characters": 0,
+      "seconds": 0.0,
+      "warnings": 1,
+      "text_available": false
+    },
+    {
+      "kind": "pptx",
+      "characters": 634,
+      "seconds": 0.002,
+      "warnings": 0,
+      "text_available": true,
+      "literal_field_check": {
+        "attempted": false
+      }
+    },
+    {
+      "kind": "xlsx",
+      "characters": 0,
+      "seconds": 0.1,
+      "warnings": 1,
+      "text_available": false
+    },
+    {
+      "kind": "xlsx",
+      "characters": 18949,
+      "seconds": 1.196,
+      "warnings": 0,
+      "text_available": true,
+      "literal_field_check": {
+        "attempted": false
+      }
+    },
+    {
+      "kind": "image",
+      "characters": 518,
+      "seconds": 6.366,
+      "warnings": 1,
+      "text_available": true,
+      "literal_field_check": {
+        "attempted": false
+      }
+    },
+    {
+      "kind": "image",
+      "characters": 415,
+      "seconds": 3.475,
+      "warnings": 2,
+      "text_available": true,
+      "literal_field_check": {
+        "attempted": false
+      }
+    }
+  ],
+  "peak_python_rss_mib": 625.84,
+  "limitations": "Aggregate extraction/literal-field checks only. No human OCR or semantic-answer ground truth; failed/no-label cases remain unverified."
+}

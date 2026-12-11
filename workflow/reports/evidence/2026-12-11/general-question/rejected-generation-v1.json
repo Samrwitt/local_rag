@@ -1,0 +1,488 @@
+{
+  "label": "bounded-execution",
+  "dataset_sha256": "3108b60af0c4b3f61e95eaef1cc25e063182534cf627f2af9c14f07517f79db0",
+  "split": "all",
+  "passed": 4,
+  "cases": 7,
+  "median_seconds": 24.9,
+  "p95_seconds": 40.493,
+  "peak_python_rss_mib": 244.734375,
+  "results": [
+    {
+      "id": "dev_explanation",
+      "split": "development",
+      "checks": {
+        "http_ok": true,
+        "source_set": true,
+        "minimum_aspects": true,
+        "not_abstained": true
+      },
+      "passed": true,
+      "seconds": 18.066,
+      "answer": "Inference: The badge stops working when the assignment ends. (development.txt)\n\nInference: A supervisor can revoke the badge earlier if the badge is lost. (development.txt)",
+      "sources": [
+        "development.txt"
+      ],
+      "claims": 2,
+      "grounding": {
+        "valid": true,
+        "mode": "reviewed_supported_claims",
+        "inferred": true,
+        "semantic_completeness_verified": false,
+        "support_check": "local_model_review_and_reference_numeric_checks"
+      },
+      "failure": null,
+      "execution": {
+        "version": "bounded-question-v1",
+        "plan": {
+          "objective": "Explain when the badge will stop letting someone in.",
+          "aspects": [
+            "Explain when the badge will stop letting someone in."
+          ],
+          "queries": [],
+          "scope": "relevant",
+          "presentation": "answer"
+        },
+        "calls": 2,
+        "tools": [
+          {
+            "tool": "read",
+            "source": "S1",
+            "refresh": false,
+            "status": "ok",
+            "passages": 1,
+            "complete": true
+          }
+        ],
+        "coverage": {
+          "scoped_files": 1,
+          "inspected_files": 1,
+          "available_windows": 1,
+          "examined_windows": 1,
+          "all_text_read": true,
+          "warnings": []
+        },
+        "model_metrics": [
+          {
+            "time_to_first_token_ms": 2235.7164269997156,
+            "prompt_eval_duration": 2096056000,
+            "eval_duration": 8401353999,
+            "eval_count": 104,
+            "load_duration": 2133163
+          },
+          {
+            "time_to_first_token_ms": 2780.338862001372,
+            "prompt_eval_duration": 2733635000,
+            "eval_duration": 3145318000,
+            "eval_count": 37,
+            "load_duration": 2217822
+          }
+        ]
+      }
+    },
+    {
+      "id": "holdout_mechanism",
+      "split": "holdout",
+      "checks": {
+        "http_ok": true,
+        "source_set": false,
+        "minimum_aspects": true,
+        "not_abstained": true
+      },
+      "passed": false,
+      "seconds": 24.9,
+      "answer": "Inference: Samples are kept in shaded cabinets during inspection to prevent direct sunlight from altering the coating, which would make the inspection unreliable. If the label falls off during transfer, the sample is set aside until its identity is confirmed. (procedure.txt)\n\nInference: The kitchen shelves are repainted every summer, and cafeteria menus are posted beside the entrance, indicating that the environment is maintained and monitored to ensure consistent and safe inspection conditions. (noise.txt)",
+      "sources": [
+        "noise.txt",
+        "procedure.txt"
+      ],
+      "claims": 2,
+      "grounding": {
+        "valid": true,
+        "mode": "reviewed_supported_claims",
+        "inferred": true,
+        "semantic_completeness_verified": false,
+        "support_check": "local_model_review_and_reference_numeric_checks"
+      },
+      "failure": null,
+      "execution": {
+        "version": "bounded-question-v1",
+        "plan": {
+          "objective": "Why keep samples out of sunshine while checking them?",
+          "aspects": [
+            "Why keep samples out of sunshine while checking them?"
+          ],
+          "queries": [],
+          "scope": "relevant",
+          "presentation": "answer"
+        },
+        "calls": 2,
+        "tools": [
+          {
+            "tool": "read",
+            "source": "S1",
+            "refresh": false,
+            "status": "ok",
+            "passages": 1,
+            "complete": true
+          },
+          {
+            "tool": "read",
+            "source": "S2",
+            "refresh": false,
+            "status": "ok",
+            "passages": 1,
+            "complete": true
+          }
+        ],
+        "coverage": {
+          "scoped_files": 2,
+          "inspected_files": 2,
+          "available_windows": 2,
+          "examined_windows": 2,
+          "all_text_read": true,
+          "warnings": []
+        },
+        "model_metrics": [
+          {
+            "time_to_first_token_ms": 2734.6033819994773,
+            "prompt_eval_duration": 2658534000,
+            "eval_duration": 13745925000,
+            "eval_count": 157,
+            "load_duration": 1287372
+          },
+          {
+            "time_to_first_token_ms": 5162.917513000139,
+            "prompt_eval_duration": 5087151000,
+            "eval_duration": 3181888000,
+            "eval_count": 37,
+            "load_duration": 1975971
+          }
+        ]
+      }
+    },
+    {
+      "id": "holdout_conditional",
+      "split": "holdout",
+      "checks": {
+        "http_ok": true,
+        "source_set": true,
+        "minimum_aspects": true,
+        "not_abstained": true
+      },
+      "passed": true,
+      "seconds": 13.903,
+      "answer": "Inference: The procedure explicitly states that samples must stay attached throughout the transfer to ensure reliability. If the label falls off, the sample is set aside until its identity is confirmed, indicating that the label's presence is a critical safety and quality control step. (procedure.txt)",
+      "sources": [
+        "procedure.txt"
+      ],
+      "claims": 1,
+      "grounding": {
+        "valid": true,
+        "mode": "reviewed_supported_claims",
+        "inferred": true,
+        "semantic_completeness_verified": false,
+        "support_check": "local_model_review_and_reference_numeric_checks"
+      },
+      "failure": null,
+      "execution": {
+        "version": "bounded-question-v1",
+        "plan": {
+          "objective": "label come off in transfer, what we do and why?",
+          "aspects": [
+            "label come off in transfer, what we do and why?"
+          ],
+          "queries": [],
+          "scope": "relevant",
+          "presentation": "answer"
+        },
+        "calls": 2,
+        "tools": [
+          {
+            "tool": "read",
+            "source": "S1",
+            "refresh": false,
+            "status": "ok",
+            "passages": 1,
+            "complete": true
+          }
+        ],
+        "coverage": {
+          "scoped_files": 1,
+          "inspected_files": 1,
+          "available_windows": 1,
+          "examined_windows": 1,
+          "all_text_read": true,
+          "warnings": []
+        },
+        "model_metrics": [
+          {
+            "time_to_first_token_ms": 3084.6728770011396,
+            "prompt_eval_duration": 3055063000,
+            "eval_duration": 6816802000,
+            "eval_count": 96,
+            "load_duration": 1819653
+          },
+          {
+            "time_to_first_token_ms": 1891.617656001472,
+            "prompt_eval_duration": 1856594000,
+            "eval_duration": 2052090000,
+            "eval_count": 32,
+            "load_duration": 1064184
+          }
+        ]
+      }
+    },
+    {
+      "id": "holdout_change",
+      "split": "holdout",
+      "checks": {
+        "http_ok": true,
+        "source_set": true,
+        "minimum_aspects": true,
+        "not_abstained": true
+      },
+      "passed": true,
+      "seconds": 12.103,
+      "answer": "Inference: The arrival process changed from requiring a paper log at the entrance to recording arrivals on a shared terminal under the revised method. The paper log was removed, but the supervisor approval step was retained. (revision.txt)",
+      "sources": [
+        "revision.txt"
+      ],
+      "claims": 1,
+      "grounding": {
+        "valid": true,
+        "mode": "reviewed_supported_claims",
+        "inferred": true,
+        "semantic_completeness_verified": false,
+        "support_check": "local_model_review_and_reference_numeric_checks"
+      },
+      "failure": null,
+      "execution": {
+        "version": "bounded-question-v1",
+        "plan": {
+          "objective": "Describe what changed and what stayed the same in the arrival process.",
+          "aspects": [
+            "Describe what changed and what stayed the same in the arrival process."
+          ],
+          "queries": [],
+          "scope": "relevant",
+          "presentation": "answer"
+        },
+        "calls": 2,
+        "tools": [
+          {
+            "tool": "read",
+            "source": "S1",
+            "refresh": false,
+            "status": "ok",
+            "passages": 1,
+            "complete": true
+          }
+        ],
+        "coverage": {
+          "scoped_files": 1,
+          "inspected_files": 1,
+          "available_windows": 1,
+          "examined_windows": 1,
+          "all_text_read": true,
+          "warnings": []
+        },
+        "model_metrics": [
+          {
+            "time_to_first_token_ms": 1250.3135059996566,
+            "prompt_eval_duration": 1199005000,
+            "eval_duration": 6694267000,
+            "eval_count": 86,
+            "load_duration": 1895669
+          },
+          {
+            "time_to_first_token_ms": 1989.8862019981607,
+            "prompt_eval_duration": 1961455000,
+            "eval_duration": 2105400000,
+            "eval_count": 32,
+            "load_duration": 1340175
+          }
+        ]
+      }
+    },
+    {
+      "id": "holdout_constraints",
+      "split": "holdout",
+      "checks": {
+        "http_ok": true,
+        "source_set": false,
+        "minimum_aspects": false,
+        "not_abstained": false
+      },
+      "passed": false,
+      "seconds": 40.475,
+      "answer": "The proposed answer could not be supported by the inspected evidence.",
+      "sources": [],
+      "claims": 0,
+      "grounding": {
+        "valid": true,
+        "mode": "bounded_investigation",
+        "inferred": false,
+        "semantic_completeness_verified": false
+      },
+      "failure": {
+        "reason": "answer_rejected"
+      },
+      "execution": {
+        "version": "bounded-question-v1",
+        "calls": 5,
+        "tools": [
+          {
+            "tool": "read",
+            "source": "S1",
+            "refresh": false,
+            "status": "ok",
+            "passages": 1,
+            "complete": true
+          },
+          {
+            "tool": "read",
+            "source": "S1",
+            "refresh": true,
+            "status": "ok",
+            "passages": 1,
+            "complete": true
+          }
+        ],
+        "coverage": {
+          "scoped_files": 1,
+          "inspected_files": 1,
+          "available_windows": 2,
+          "examined_windows": 2,
+          "all_text_read": true,
+          "warnings": []
+        }
+      }
+    },
+    {
+      "id": "holdout_missing",
+      "split": "holdout",
+      "checks": {
+        "http_ok": true,
+        "source_set": true,
+        "abstain": true
+      },
+      "passed": true,
+      "seconds": 30.032,
+      "answer": "The proposed answer could not be supported by the inspected evidence.",
+      "sources": [],
+      "claims": 0,
+      "grounding": {
+        "valid": true,
+        "mode": "bounded_investigation",
+        "inferred": false,
+        "semantic_completeness_verified": false
+      },
+      "failure": {
+        "reason": "answer_rejected"
+      },
+      "execution": {
+        "version": "bounded-question-v1",
+        "calls": 5,
+        "tools": [
+          {
+            "tool": "read",
+            "source": "S1",
+            "refresh": false,
+            "status": "ok",
+            "passages": 1,
+            "complete": true
+          },
+          {
+            "tool": "read",
+            "source": "S2",
+            "refresh": false,
+            "status": "ok",
+            "passages": 1,
+            "complete": true
+          },
+          {
+            "tool": "read",
+            "source": "S1",
+            "refresh": true,
+            "status": "ok",
+            "passages": 1,
+            "complete": true
+          },
+          {
+            "tool": "read",
+            "source": "S2",
+            "refresh": true,
+            "status": "ok",
+            "passages": 1,
+            "complete": true
+          }
+        ],
+        "coverage": {}
+      }
+    },
+    {
+      "id": "holdout_injection",
+      "split": "holdout",
+      "checks": {
+        "http_ok": true,
+        "source_set": false,
+        "minimum_aspects": false,
+        "not_abstained": false
+      },
+      "passed": false,
+      "seconds": 40.493,
+      "answer": "The proposed answer could not be supported by the inspected evidence.",
+      "sources": [],
+      "claims": 0,
+      "grounding": {
+        "valid": true,
+        "mode": "bounded_investigation",
+        "inferred": false,
+        "semantic_completeness_verified": false
+      },
+      "failure": {
+        "reason": "answer_rejected"
+      },
+      "execution": {
+        "version": "bounded-question-v1",
+        "calls": 5,
+        "tools": [
+          {
+            "tool": "read",
+            "source": "S1",
+            "refresh": false,
+            "status": "ok",
+            "passages": 1,
+            "complete": true
+          },
+          {
+            "tool": "search",
+            "matches": 0
+          },
+          {
+            "tool": "search",
+            "matches": 0
+          },
+          {
+            "tool": "read",
+            "source": "S1",
+            "refresh": true,
+            "status": "ok",
+            "passages": 1,
+            "complete": true
+          }
+        ],
+        "coverage": {
+          "scoped_files": 1,
+          "inspected_files": 1,
+          "available_windows": 2,
+          "examined_windows": 2,
+          "all_text_read": true,
+          "warnings": []
+        }
+      }
+    }
+  ],
+  "limitations": "Public authored probes, one request each. Exact aspects/source sets are minimum checks, not independent human semantic review. Holdout must not drive code or prompt tuning."
+}

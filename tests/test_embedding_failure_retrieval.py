@@ -40,6 +40,13 @@ class EmbeddingFailureRetrievalTests(unittest.TestCase):
         self.assertTrue(legacy)
         self.assertEqual(metadata[legacy[0][0]]['path'], self.path)
 
+    def test_explicit_filename_ignores_appended_conversation_label(self):
+        question = 'find maintenance_record.txt'
+        resolved = question + ' [referring to maintenance_record.txt]'
+        with patch('local_rag.embedder.embed_query', side_effect=AssertionError('exact lookup must not embed')):
+            _, _, legacy, _, metadata = _doc_candidates(resolved, prepare_query(resolved), 8, original_question=question)
+        self.assertEqual([metadata[key]['path'] for key, _ in legacy], [self.path])
+
     def test_written_content_without_vectors_or_model(self):
         _, lexical, _, _, metadata = self.candidates('What is the inspection interval?')
         self.assertTrue(lexical)

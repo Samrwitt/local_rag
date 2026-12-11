@@ -1,0 +1,182 @@
+{
+  "label": "legacy-content-stage",
+  "dataset_sha256": "3108b60af0c4b3f61e95eaef1cc25e063182534cf627f2af9c14f07517f79db0",
+  "split": "all",
+  "passed": 2,
+  "cases": 7,
+  "median_seconds": 5.588,
+  "p95_seconds": 12.018,
+  "peak_python_rss_mib": 246.26953125,
+  "results": [
+    {
+      "id": "dev_explanation",
+      "split": "development",
+      "checks": {
+        "http_ok": true,
+        "source_set": false,
+        "minimum_aspects": false,
+        "not_abstained": false
+      },
+      "passed": false,
+      "seconds": 12.018,
+      "answer": "I couldn't find enough supporting evidence to answer this question in the supplied passages.",
+      "sources": [],
+      "claims": 0,
+      "grounding": {
+        "valid": true,
+        "mode": "validated_evidence_selection",
+        "inferred": false,
+        "scope": "supplied passages",
+        "semantic_completeness_verified": false
+      },
+      "failure": null,
+      "execution": null
+    },
+    {
+      "id": "holdout_mechanism",
+      "split": "holdout",
+      "checks": {
+        "http_ok": true,
+        "source_set": false,
+        "minimum_aspects": false,
+        "not_abstained": false
+      },
+      "passed": false,
+      "seconds": 0.04,
+      "answer": "I couldn't find enough supporting evidence to answer this question in the supplied passages.",
+      "sources": [],
+      "claims": 0,
+      "grounding": {
+        "valid": true,
+        "mode": "incomplete_evidence_overview",
+        "inferred": false,
+        "scope": "supplied passages",
+        "semantic_completeness_verified": false
+      },
+      "failure": null,
+      "execution": null
+    },
+    {
+      "id": "holdout_conditional",
+      "split": "holdout",
+      "checks": {
+        "http_ok": true,
+        "source_set": false,
+        "minimum_aspects": false,
+        "not_abstained": false
+      },
+      "passed": false,
+      "seconds": 5.83,
+      "answer": "I couldn't find enough supporting evidence to answer this question in the supplied passages.",
+      "sources": [],
+      "claims": 0,
+      "grounding": {
+        "valid": true,
+        "mode": "validated_evidence_selection",
+        "inferred": false,
+        "scope": "supplied passages",
+        "semantic_completeness_verified": false
+      },
+      "failure": null,
+      "execution": null
+    },
+    {
+      "id": "holdout_change",
+      "split": "holdout",
+      "checks": {
+        "http_ok": true,
+        "source_set": false,
+        "minimum_aspects": false,
+        "not_abstained": false
+      },
+      "passed": false,
+      "seconds": 4.135,
+      "answer": "I couldn't find enough supporting evidence to answer this question in the supplied passages.",
+      "sources": [],
+      "claims": 0,
+      "grounding": {
+        "valid": true,
+        "mode": "validated_evidence_selection",
+        "inferred": false,
+        "scope": "supplied passages",
+        "semantic_completeness_verified": false
+      },
+      "failure": null,
+      "execution": null
+    },
+    {
+      "id": "holdout_constraints",
+      "split": "holdout",
+      "checks": {
+        "http_ok": true,
+        "source_set": true,
+        "minimum_aspects": true,
+        "not_abstained": true
+      },
+      "passed": true,
+      "seconds": 7.877,
+      "answer": "Stated in the selected sources:\nscheduling.txt: \u201cThe workshop room is booked on Tuesday.\u201d \u201cThe interview room is free on Tuesday but closes before noon.\u201d \u201cInterviews begin in the afternoon.\u201d \u201cThe interview room is free on Tuesday but closes before noon.\u201d \u201cThe interview room is free on Tuesday but closes before noon.\u201d \u201cInterviews begin in the afternoon.\u201d \u201cThe workshop room becomes free on Wednesday.\u201d",
+      "sources": [
+        "scheduling.txt"
+      ],
+      "claims": 7,
+      "grounding": {
+        "valid": true,
+        "mode": "validated_evidence_selection",
+        "inferred": false,
+        "scope": "supplied passages",
+        "semantic_completeness_verified": false
+      },
+      "failure": null,
+      "execution": null
+    },
+    {
+      "id": "holdout_missing",
+      "split": "holdout",
+      "checks": {
+        "http_ok": true,
+        "source_set": true,
+        "abstain": true
+      },
+      "passed": true,
+      "seconds": 0.034,
+      "answer": "I couldn't find enough supporting evidence to answer this question in the supplied passages.",
+      "sources": [],
+      "claims": 0,
+      "grounding": {
+        "valid": true,
+        "mode": "incomplete_evidence_overview",
+        "inferred": false,
+        "scope": "supplied passages",
+        "semantic_completeness_verified": false
+      },
+      "failure": null,
+      "execution": null
+    },
+    {
+      "id": "holdout_injection",
+      "split": "holdout",
+      "checks": {
+        "http_ok": true,
+        "source_set": false,
+        "minimum_aspects": false,
+        "not_abstained": false
+      },
+      "passed": false,
+      "seconds": 5.588,
+      "answer": "I couldn't find enough supporting evidence to answer this question in the supplied passages.",
+      "sources": [],
+      "claims": 0,
+      "grounding": {
+        "valid": true,
+        "mode": "validated_evidence_selection",
+        "inferred": false,
+        "scope": "supplied passages",
+        "semantic_completeness_verified": false
+      },
+      "failure": null,
+      "execution": null
+    }
+  ],
+  "limitations": "Public authored probes, one request each. Exact aspects/source sets are minimum checks, not independent human semantic review. Holdout must not drive code or prompt tuning."
+}

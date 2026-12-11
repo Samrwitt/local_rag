@@ -1,0 +1,30 @@
+{
+  "checks": {
+    "init": {
+      "completed_operations": 4,
+      "copied_folder_exists": true,
+      "index_descendant_synced": true
+    },
+    "injected_crash_exit_expected": true,
+    "recover": {
+      "journal_survived_restart": true,
+      "reconciled": true,
+      "index_recovered": true,
+      "chat_recovered": true
+    },
+    "undo": {
+      "undo_previews_required": true,
+      "undo_after_restart": true,
+      "original_unchanged": true,
+      "copied_index_removed": true,
+      "copy_bytes_archived": true
+    },
+    "failures": {
+      "destination_conflict_blocked": true,
+      "foreign_content_preserved": true,
+      "permission_failure_reported": true,
+      "original_still_unchanged": true
+    }
+  },
+  "limitations": "Controlled real documentation copies on one local filesystem. Service/process integration, not desktop or human UAT. Ambiguous recovery and cross-device behavior remain separate."
+}

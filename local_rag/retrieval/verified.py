@@ -55,7 +55,7 @@ def _title_query_terms(text: str) -> set[str]:
     }
 
 
-def title_match_score(query: str, filename: str) -> float:
+def title_match_score(query: str, filename: str, *, query_terms=None) -> float:
     """How well a filename/title matches the ask. Prefer exact title tokens.
 
     Examples:
@@ -63,7 +63,7 @@ def title_match_score(query: str, filename: str) -> float:
       "Messi photos" + Messi_Grayscale.png → high
       "passport" + tempo.jpg → 0.0
     """
-    q_terms = _title_query_terms(query)
+    q_terms = _title_query_terms(query) if query_terms is None else query_terms
     if not q_terms or not filename:
         return 0.0
     stem = Path(filename).stem.lower().replace("_", " ").replace("-", " ")
@@ -197,6 +197,7 @@ def _doc_candidates(
     k: int,
     trip_hints: dict | None = None,
     allowed_paths: set[str] | None = None,
+    original_question: str | None = None,
 ) -> tuple[
     list[tuple[str, float]],
     list[tuple[str, float]],
@@ -214,10 +215,12 @@ def _doc_candidates(
     legacy_ranking: list[tuple[str, float]] = []
     fts_ranking: list[tuple[str, float]] = []
     hints = trip_hints or {}
+    from local_rag.grounding import identity
+    source_ids_by_path = {}
     from local_rag.question_intent import classify_question
     selected_single_file = allowed_paths is not None and len(allowed_paths) == 1 and classify_question(question).needs_content
 
-    exact = re.fullmatch(r'''\s*(?:(?:please\s+)?(?:find|open|locate|show(?: me)?|where is)\s+(?:my\s+)?)?["']?([^"'/\\\n]+\.[A-Za-z0-9]{1,8})["']?[?!.]?\s*''', question, re.I)
+    exact = re.fullmatch(r'''\s*(?:(?:please\s+)?(?:find|open|locate|show(?: me)?|where is)\s+(?:my\s+)?)?["']?([^"'/\\\n]+\.[A-Za-z0-9]{1,8})["']?[?!.]?\s*''', (original_question or prepared.raw or question), re.I)
     if exact:
         clauses = ['f.name = ? COLLATE NOCASE', "COALESCE(f.status,'active') != 'missing'"]
         params = [exact[1].strip()]
@@ -237,13 +240,13 @@ def _doc_candidates(
         for row in exact_rows:
             doc_id = f"doc:{row['chunk_id']}" if row['chunk_id'] is not None else 'file:' + row['path']
             meta_by_id[doc_id] = {**dict(row), 'id': doc_id, 'ordinal': 0, 'text': row['chunk_text'] or row['preview'] or row['name'],
-                                  'question': row['name'], 'source_type': 'document', 'source_id': row['path'],
+                                  'question': row['name'], 'source_type': 'document', 'source_id': row['source_uid'] or identity(['file',row['path']]), 'source_uid':row['source_uid'],
                                   'legacy_score': 1.0, 'title_match': 1.0, 'name_overlap': 1.0, 'dense_score': 0.0}
             legacy_ranking.append((doc_id, 1.0))
         if legacy_ranking:
             return dense_ranking, lexical_ranking, legacy_ranking, fts_ranking, meta_by_id
 
-    index = get_index()
+    index = get_index(allowed_paths=allowed_paths)
     rows = index.rows
     if allowed_paths is not None:
         rows = [row for row in rows if row["path"] in allowed_paths]
@@ -263,10 +266,15 @@ def _doc_candidates(
     # Batch dense similarity (FAISS when installed and corpus is large enough).
     dense_scored = []
     name_scored = []
+    name_cache = {}
     for row in rows:
         doc_id = f"doc:{row['id']}"
         text = row["text"] or ""
-        name = Path(row["path"]).name
+        if row['path'] not in name_cache:
+            name=Path(row['path']).name
+            name_cache[row['path']]=(name,title_match_score(query_blob,name,query_terms=query_terms))
+        name,name_overlap=name_cache[row['path']]
+        if row['path'] not in source_ids_by_path:source_ids_by_path[row['path']]=(row['source_uid'] if 'source_uid' in row.keys() else None) or identity(['file',row['path']])
         meta = {
             "id": doc_id,
             "source_type": "document",
@@ -280,7 +288,8 @@ def _doc_candidates(
             "country": row["country"],
             "city": row["city"],
             "roles": row["roles"],
-            "source_id": row["path"],
+            "source_id": source_ids_by_path[row['path']],
+            "source_uid":source_ids_by_path[row['path']],
             "answer_en": text,
             "answer_am": text,
             "lang": prepared.language,
@@ -290,7 +299,6 @@ def _doc_candidates(
             meta['explicit_file_scope'] = True
             legacy_ranking.append((doc_id, 1.0))
         # Filename/title is a first-class signal (passport.jpg for "passport").
-        name_overlap = title_match_score(query_blob, name)
         meta["name_overlap"] = name_overlap
         meta["title_match"] = name_overlap
         if doc_id in dense_hits:
@@ -342,6 +350,7 @@ def _doc_candidates(
         year=hints.get("year"),
         city=hints.get("city"),
         allowed_paths=allowed_paths,
+        _snapshot_rows=rows,
     )
     path_to_ids: dict[str, list[str]] = {}
     for doc_id, meta in meta_by_id.items():
@@ -498,6 +507,7 @@ def _wants_library_stats(question: str) -> bool:
 
 def _library_stats_answer(files: list[dict] | None, question: str, language: str) -> tuple[str, list[dict]]:
     from local_rag.analytics import format_stats_answer, library_stats
+    from local_rag.grounding import identity
 
     allowed = {f.get("path") for f in (files or []) if f.get("path")} if files is not None else None
     # Narrow by kind keywords when asked specifically.
@@ -548,10 +558,12 @@ def _library_stats_answer(files: list[dict] | None, question: str, language: str
             )
     sources = [
         {
-            "path": "(library stats)",
+            "path": None,
             "name": "Indexed library",
             "text": answer,
             "source_type": "stats",
+            "statistics": stats,
+            "query_plan": {"kind":want_kind,"scope_digest":identity(sorted(allowed) if allowed is not None else None)},
         }
     ]
     return answer, sources
@@ -1552,9 +1564,12 @@ def retrieve_verified(
         if allowed_paths is not None:
             scoped_files = [f for f in scoped_files if f.get("path") in allowed_paths]
 
+    # Explicit mutations must reach the confirmed action router, not a content follow-up.
+    from local_rag.file_actions import looks_like_rename_instruction
+    explicit_file_instruction=looks_like_rename_instruction(question)
     # Follow-up about the last mentioned file(s) — keep context across turns.
     focus_paths = list(resolved.get("focus_paths") or session.focus_paths or [])
-    if resolved.get("used_context") and focus_paths and scoped_files is not None:
+    if not explicit_file_instruction and resolved.get("used_context") and focus_paths and scoped_files is not None:
         focus_set = {p.lower() for p in focus_paths}
         focus_files = [
             f
@@ -1670,6 +1685,10 @@ def retrieve_verified(
             "chat_id": chat_id or session.session_id,
             "llm_used": False,
             "stages": {"conversation": resolved, "library_stats": True},
+            "claims":[{"kind":"calculated","method":"registry_aggregate","text":stats_answer,
+                       "statistics":source['statistics'],"query_plan":source['query_plan'],"evidence_ids":[]}
+                      for source in stats_sources],
+            "grounding":{"valid":True,"mode":"registry_aggregate","inferred":False},
         }
 
     # "What's in this folder / general contents" → inventory of chat files.
@@ -1722,8 +1741,11 @@ def retrieve_verified(
 
     from local_rag.router import route as route_query
 
+    action_question=question if explicit_file_instruction else resolved['resolved_question']
+    if explicit_file_instruction and len(focus_paths)==1:
+        action_question=re.sub(r'^(\s*(?:(?:please|can you|could you)\s+)?(?:rename|move|copy)\s+)(?:it|this file|that file)\b',lambda match:match[1]+'"'+focus_paths[0]+'"',action_question,count=1,flags=re.I)
     routed = route_query(
-        resolved["resolved_question"],
+        action_question,
         previous_intent=session.previous_intent or resolved.get("previous_intent"),
     )
     stages = {
@@ -1750,7 +1772,7 @@ def retrieve_verified(
         if routed.intent == "file_rename":
             from local_rag.file_actions import handle_rename_query
 
-            action = handle_rename_query(resolved["resolved_question"], session_id=session.session_id)
+            action = handle_rename_query(action_question, session_id=session.session_id)
             conversation.remember(
                 session,
                 intent="file_rename",
@@ -1830,6 +1852,7 @@ def retrieve_verified(
         RETRIEVE_CANDIDATES,
         trip_hints=trip_hints,
         allowed_paths=allowed_paths,
+        original_question=question,
     )
     if kind_filter:
         # Restrict document pool to the requested media type (e.g. image).

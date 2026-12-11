@@ -1,0 +1,64 @@
+{
+  "model": "qwen3.5:0.8b",
+  "runtime": "http://127.0.0.1:11435",
+  "output_limit": 128,
+  "cases": [
+    {
+      "case": 1,
+      "cold": true,
+      "ttft_seconds": 5.985,
+      "complete_seconds": 7.775,
+      "minimal_fact_check_passed": true,
+      "answer": "**31 days**\nAgreement A requires 31 days of written notice.\n\nSource: terms-A.txt",
+      "comparison_meaning_check": null,
+      "comparison_citations_complete": null,
+      "load_seconds": 2.879,
+      "prompt_eval_seconds": 3.1,
+      "generation_seconds": 1.79,
+      "output_tokens": 25
+    },
+    {
+      "case": 2,
+      "cold": false,
+      "ttft_seconds": 0.137,
+      "complete_seconds": 1.647,
+      "minimal_fact_check_passed": true,
+      "answer": "**31 days**\nAgreement A requires 31 days of written notice.\n\nSource: terms-A.txt",
+      "comparison_meaning_check": null,
+      "comparison_citations_complete": null,
+      "load_seconds": 0.001,
+      "prompt_eval_seconds": 0.124,
+      "generation_seconds": 1.509,
+      "output_tokens": 25
+    },
+    {
+      "case": 3,
+      "cold": false,
+      "ttft_seconds": 1.479,
+      "complete_seconds": 6.429,
+      "minimal_fact_check_passed": false,
+      "answer": "**Notice and Retention Difference**\nAgreement A requires 31 days of written notice for termination, whereas Agreement B requires 60 days of written notice for termination.\n\n[1] terms-A.txt | 31 days\n[2] terms-B.txt | 60 days\n\nSource: terms-A.txt, terms-B.txt",
+      "comparison_meaning_check": true,
+      "comparison_citations_complete": true,
+      "load_seconds": 0.001,
+      "prompt_eval_seconds": 1.467,
+      "generation_seconds": 4.95,
+      "output_tokens": 71
+    },
+    {
+      "case": 4,
+      "cold": false,
+      "ttft_seconds": 1.492,
+      "complete_seconds": 3.017,
+      "minimal_fact_check_passed": true,
+      "answer": "**No**\nThe project budget is not mentioned in the provided text.\n\nSource: terms-A.txt",
+      "comparison_meaning_check": null,
+      "comparison_citations_complete": null,
+      "load_seconds": 0.001,
+      "prompt_eval_seconds": 1.478,
+      "generation_seconds": 1.525,
+      "output_tokens": 22
+    }
+  ],
+  "limitations": "Four synthetic evidence cases; lexical fact checks are not human quality/citation validation. No p95 or full-system peak RAM claim."
+}

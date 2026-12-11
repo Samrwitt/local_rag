@@ -1,0 +1,18 @@
+{
+  "version": 4,
+  "note": "Frozen final authored probe after routing/source-alignment changes. New prose, structures, requested attributes and native Amharic. One pass; no tuning from outputs. Independent human review remains pending.",
+  "documents": {
+    "packing.txt": "The glass discs are separated with a gauze wrap. The wrap prevents their surfaces from rubbing against each other during transport.",
+    "office.txt": "Office chairs were replaced last autumn. The noticeboard lists the lunch menu.",
+    "vault.txt": "A specimen may leave the vault only after the curator records its identifier. A guard accompanies the specimen throughout the transfer.",
+    "ledger.txt": "የመዝገቡ ባለቤት ሐና ናት። መዝገቡ በቢሮ ውስጥ ይቀመጣል።",
+    "readouts.csv": "Region,Readout\nNorth,3\nNorth,9\nSouth,21\n"
+  },
+  "cases": [
+    {"id":"final_purpose","split":"holdout","files":["packing.txt","office.txt"],"question":"What practical purpose does the gauze wrap serve?","expected_all":["rubbing"],"sources":["packing.txt"]},
+    {"id":"final_roles","split":"holdout","files":["vault.txt"],"question":"How does a specimen get permission to leave, and who stays with it?","expected_all":["curator","guard"],"sources":["vault.txt"]},
+    {"id":"final_missing","split":"holdout","files":["vault.txt","packing.txt"],"question":"What is the curator's email address?","abstain":true,"sources":[]},
+    {"id":"final_amharic","split":"holdout","files":["ledger.txt"],"question":"የመዝገቡ ባለቤት ማን ነው?","expected_all":["ሐና"],"sources":["ledger.txt"]},
+    {"id":"final_table_objective","split":"holdout","files":["readouts.csv"],"question":"Show the arithmetic centre for Readout restricted to the North region.","expected_all":["6"],"sources":["readouts.csv"]}
+  ]
+}

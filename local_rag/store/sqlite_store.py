@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from local_rag.performance import timed
+from local_rag.provenance_ids import legacy_source_id
 
 import json
 import re
@@ -128,6 +129,7 @@ def connect() -> sqlite3.Connection:
         conn,
         "files",
         {
+            "source_uid": "TEXT",
             "city": "TEXT",
             "language": "TEXT",
             "roles": "TEXT",
@@ -145,6 +147,7 @@ def connect() -> sqlite3.Connection:
             "phash": "TEXT",
         },
     )
+    conn.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_files_source_uid ON files(source_uid) WHERE source_uid IS NOT NULL')
     _ensure_columns(conn, "chunks", {"city": "TEXT", "roles": "TEXT"})
     _ensure_columns(
         conn,
@@ -266,6 +269,13 @@ def _fts_insert_chunks(conn: sqlite3.Connection, record: dict, chunks: list[dict
         )
 
 
+def _ensure_source_identity(conn,path,*,new=False):
+    row=conn.execute('SELECT source_uid FROM files WHERE path=?',(path,)).fetchone()
+    if row is not None and not row['source_uid']:
+        uid=uuid.uuid4().hex if new else legacy_source_id(path)
+        conn.execute('UPDATE files SET source_uid=? WHERE path=?',(uid,path))
+
+
 def replace_file(record: dict, chunks: list[dict]) -> None:
     payload = {
         "size": None,
@@ -276,6 +286,7 @@ def replace_file(record: dict, chunks: list[dict]) -> None:
         **record,
     }
     with connect() as conn:
+        existed=conn.execute('SELECT 1 FROM files WHERE path=?',(payload['path'],)).fetchone() is not None
         conn.execute("DELETE FROM chunks WHERE path = ?", (payload["path"],))
         _fts_delete_path(conn, payload["path"])
         conn.execute(
@@ -329,6 +340,7 @@ def replace_file(record: dict, chunks: list[dict]) -> None:
             chunks,
         )
         _fts_insert_chunks(conn, payload, chunks)
+        _ensure_source_identity(conn,payload['path'],new=not existed)
         conn.commit()
 
 
@@ -414,6 +426,7 @@ def register_stub(record: dict) -> None:
                 """,
                 payload,
             )
+        _ensure_source_identity(conn,payload['path'],new=existing is None)
         conn.commit()
 
 
@@ -535,14 +548,15 @@ def move_file_path(old_path: str, new_path: str, *, name: str | None = None) -> 
         row = conn.execute("SELECT * FROM files WHERE path = ?", (old_path,)).fetchone()
         if not row:
             return False
+        uid=row['source_uid'] or legacy_source_id(old_path)
         new_name = name or Path(new_path).name
         chunk_rows = conn.execute(
             "SELECT ordinal, text, kind, captured_at, country, city, roles, vector FROM chunks WHERE path = ?",
             (old_path,),
         ).fetchall()
         conn.execute(
-            "UPDATE files SET path = ?, name = ?, status = 'active' WHERE path = ?",
-            (new_path, new_name, old_path),
+            "UPDATE files SET path = ?, name = ?, source_uid = ?, status = 'active' WHERE path = ?",
+            (new_path, new_name, uid, old_path),
         )
         conn.execute("UPDATE chunks SET path = ? WHERE path = ?", (new_path, old_path))
         conn.execute('INSERT OR IGNORE INTO chat_files(chat_id,path,attached_at) SELECT chat_id,?,attached_at FROM chat_files WHERE path=?', (new_path, old_path))
@@ -574,7 +588,7 @@ def list_files(chat_id: str | None = None) -> list[dict]:
         if chat_id:
             rows = conn.execute(
                 """
-                SELECT f.path, f.name, f.kind, f.captured_at, f.time_source, f.country, f.city, f.language, f.roles,
+                SELECT f.path, f.source_uid, f.name, f.kind, f.captured_at, f.time_source, f.country, f.city, f.language, f.roles,
                        f.place_source, f.lat, f.lon, f.chars, f.ocr_used, f.warning, f.preview, f.content_hash,
                        f.enrichment_json, f.device, f.duration, f.size, f.mtime_ns, f.status, f.category
                 FROM files f
@@ -588,7 +602,7 @@ def list_files(chat_id: str | None = None) -> list[dict]:
         else:
             rows = conn.execute(
                 """
-                SELECT path, name, kind, captured_at, time_source, country, city, language, roles,
+                SELECT path, source_uid, name, kind, captured_at, time_source, country, city, language, roles,
                        place_source, lat, lon, chars, ocr_used, warning, preview, content_hash,
                        enrichment_json, device, duration, size, mtime_ns, status, category
                 FROM files
@@ -687,6 +701,11 @@ def _query_terms(query: str) -> set[str]:
     return {term for term in _tokens(query) if term not in STOPWORDS}
 
 
+def _query_token_matches(text: str, pattern) -> set[str]:
+    """Only intersections are used by the ranker; avoid tokenizing unrelated words."""
+    return set(pattern.findall((text or '').lower())) if pattern is not None else set()
+
+
 @timed('legacy_lookup_and_ranking')
 def search(
     query: str,
@@ -698,11 +717,15 @@ def search(
     city: str | None = None,
     trip_hints: dict | None = None,
     allowed_paths: set[str] | None = None,
+    _snapshot_rows=None,
 ) -> list[dict]:
-    with connect() as conn:
-        rows = conn.execute(
-            "SELECT id, path, ordinal, text, kind, captured_at, country, city, roles, vector FROM chunks"
-        ).fetchall()
+    if _snapshot_rows is None:
+        with connect() as conn:
+            rows=conn.execute("SELECT id, path, ordinal, text, kind, captured_at, country, city, roles, vector FROM chunks").fetchall()
+    else:
+        # The caller's immutable revision-keyed snapshot already supplied these rows.
+        # Scope/metadata checks below still apply; no model argument reaches this input.
+        rows=_snapshot_rows
     if not rows:
         return []
     hints = trip_hints or {}
@@ -710,6 +733,9 @@ def search(
     effective_year = year or hints.get("year")
     effective_city = city or hints.get("city")
     query_terms = _query_terms(query)
+    token_pattern = re.compile(r'(?<![a-z0-9])(?:' + '|'.join(re.escape(term) for term in sorted(query_terms,key=lambda value:(-len(value),value))) + r')(?![a-z0-9])') if query_terms else None
+    distinctive = {term for term in query_terms if term not in PLACEISH}
+    path_cache = {}
     scored = []
     qvec = query_vec.astype(np.float32) if query_vec is not None else None
     for row in rows:
@@ -730,14 +756,14 @@ def search(
                 vector = np.zeros(0, dtype=np.float32)
             if vector.shape == qvec.shape and np.isfinite(vector).all():
                 cosine = float(vector @ qvec)
-        path_name = Path(row["path"]).name.lower()
-        path_terms = _tokens(path_name)
-        text_terms = _tokens(row["text"])
+        if row["path"] not in path_cache:
+            path_name = Path(row["path"]).name.lower()
+            path_cache[row["path"]] = (path_name, _tokens(path_name))
+        path_name, path_terms = path_cache[row["path"]]
+        text_terms = _query_token_matches(row["text"], token_pattern)
         terms = text_terms | path_terms
         overlap = (len(query_terms & terms) / len(query_terms)) if query_terms else 0.0
         # Rare content words (eder, displacement) matter more than place names in the filename.
-        distinctive = {term for term in query_terms if term not in PLACEISH}
-        content_hits = query_terms & text_terms
         distinct_in_text = distinctive & text_terms
         name_hits = (len(query_terms & path_terms) / len(query_terms)) if query_terms else 0.0
         # Filename matches on place words alone are weak (every Addis tour image).

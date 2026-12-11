@@ -1,0 +1,130 @@
+{
+  "label": "final-matched-legacy",
+  "dataset_sha256": "03d23b0164173b75d74acb235d3b79234b85df90ade7ca113cc7b3e4951a1ac7",
+  "split": "holdout",
+  "passed": 2,
+  "cases": 5,
+  "median_seconds": 4.385,
+  "p95_seconds": 9.126,
+  "query_cpu_seconds": 2.679,
+  "query_wall_seconds": 20.924,
+  "peak_python_rss_mib": 244.69921875,
+  "results": [
+    {
+      "id": "final_purpose",
+      "split": "holdout",
+      "checks": {
+        "http_ok": true,
+        "source_set": false,
+        "minimum_aspects": false,
+        "not_abstained": false
+      },
+      "passed": false,
+      "seconds": 1.008,
+      "answer": "I couldn't find enough supporting evidence to answer this question in the supplied passages.",
+      "sources": [],
+      "claims": 0,
+      "grounding": {
+        "valid": true,
+        "mode": "incomplete_evidence_overview",
+        "inferred": false,
+        "scope": "supplied passages",
+        "semantic_completeness_verified": false
+      },
+      "failure": null,
+      "execution": null
+    },
+    {
+      "id": "final_roles",
+      "split": "holdout",
+      "checks": {
+        "http_ok": true,
+        "source_set": false,
+        "minimum_aspects": false,
+        "not_abstained": false
+      },
+      "passed": false,
+      "seconds": 9.126,
+      "answer": "I couldn't find enough supporting evidence to answer this question in the supplied passages.",
+      "sources": [],
+      "claims": 0,
+      "grounding": {
+        "valid": true,
+        "mode": "validated_evidence_selection",
+        "inferred": false,
+        "scope": "supplied passages",
+        "semantic_completeness_verified": false
+      },
+      "failure": null,
+      "execution": null
+    },
+    {
+      "id": "final_missing",
+      "split": "holdout",
+      "checks": {
+        "http_ok": true,
+        "source_set": true,
+        "abstain": true
+      },
+      "passed": true,
+      "seconds": 0.036,
+      "answer": "I couldn't find enough supporting evidence to answer this question in the supplied passages.",
+      "sources": [],
+      "claims": 0,
+      "grounding": {
+        "valid": true,
+        "mode": "incomplete_evidence_overview",
+        "inferred": false,
+        "scope": "supplied passages",
+        "semantic_completeness_verified": false
+      },
+      "failure": null,
+      "execution": null
+    },
+    {
+      "id": "final_amharic",
+      "split": "holdout",
+      "checks": {
+        "http_ok": true,
+        "source_set": true,
+        "minimum_aspects": true,
+        "not_abstained": true
+      },
+      "passed": true,
+      "seconds": 6.312,
+      "answer": "Stated in the selected sources:\nledger.txt: \u201c\u12e8\u1218\u12dd\u1308\u1261 \u1263\u1208\u1264\u1275 \u1210\u1293 \u1293\u1275\u1362\u201d \u201c\u1218\u12dd\u1308\u1261 \u1260\u1262\u122e \u12cd\u1235\u1325 \u12ed\u1240\u1218\u1323\u120d\u1362\u201d \u201c\u12e8\u1218\u12dd\u1308\u1261 \u1263\u1208\u1264\u1275 \u1210\u1293 \u1293\u1275\u1362\u201d \u201c\u1218\u12dd\u1308\u1261 \u1260\u1262\u122e \u12cd\u1235\u1325 \u12ed\u1240\u1218\u1323\u120d\u1362\u201d \u201c\u12e8\u1218\u12dd\u1308\u1261 \u1263\u1208\u1264\u1275 \u1210\u1293 \u1293\u1275\u1362\u201d \u201c\u1218\u12dd\u1308\u1261 \u1260\u1262\u122e \u12cd\u1235\u1325 \u12ed\u1240\u1218\u1323\u120d\u1362\u201d",
+      "sources": [
+        "ledger.txt"
+      ],
+      "claims": 6,
+      "grounding": {
+        "valid": true,
+        "mode": "validated_evidence_selection",
+        "inferred": false,
+        "scope": "supplied passages",
+        "semantic_completeness_verified": false
+      },
+      "failure": null,
+      "execution": null
+    },
+    {
+      "id": "final_table_objective",
+      "split": "holdout",
+      "checks": {
+        "http_ok": true,
+        "source_set": false,
+        "minimum_aspects": false,
+        "not_abstained": false
+      },
+      "passed": false,
+      "seconds": 4.385,
+      "answer": "Please specify the source files and destination so Shelf can prepare a preview for confirmation.\n\nSource: readouts.csv",
+      "sources": [],
+      "claims": 0,
+      "grounding": null,
+      "failure": null,
+      "execution": null
+    }
+  ],
+  "limitations": "Public authored probes, one request each. Exact aspects/source sets are minimum checks, not independent human semantic review. Holdout must not drive code or prompt tuning."
+}

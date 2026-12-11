@@ -1,0 +1,40 @@
+{
+  "full_offline": {
+    "tests_run": 204,
+    "skipped": 1,
+    "failures": 0,
+    "errors": 0,
+    "seconds": 60.68
+  },
+  "final_affected_collection_tools_content": {
+    "tests_run": 53,
+    "failures": 0,
+    "errors": 0,
+    "seconds": 3.146
+  },
+  "ranker_equivalence_and_retrieval": {
+    "tests_run": 15,
+    "failures": 0,
+    "errors": 0,
+    "seconds": 5.512
+  },
+  "human_uat": "pending",
+  "notes": [
+    "Full checkpoint precedes the final source-path and ranker changes; affected checks cover those changes.",
+    "Optional-reranker focused run was interrupted; sandbox ASGI run was interrupted. Neither is counted as passed."
+  ],
+  "post_ranker_full_offline": {
+    "tests_run": 207,
+    "passed": 206,
+    "skipped": 1,
+    "failures": 0,
+    "errors": 0,
+    "seconds": 46.023
+  },
+  "final_source_directive_collection": {
+    "tests_run": 22,
+    "failures": 0,
+    "errors": 0,
+    "seconds": 1.327
+  }
+}

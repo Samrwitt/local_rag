@@ -1792,9 +1792,24 @@
       });
     }
 
-    function openFilePath(path) {
-      if (!path) return;
-      window.open(`/api/file?path=${encodeURIComponent(path)}`, "_blank", "noopener");
+    function sourceFileUrl(path, sourceId = "") {
+      const query = new URLSearchParams();
+      if (path) query.set("path", path);
+      if (sourceId) query.set("source_id", sourceId);
+      return `/api/file?${query}`;
+    }
+
+    function openFilePath(path, sourceId = "") {
+      if (!path && !sourceId) return;
+      window.open(sourceFileUrl(path, sourceId), "_blank", "noopener");
+    }
+
+    async function currentSourcePath(path, sourceId = "") {
+      if (!sourceId) return path;
+      const query = new URLSearchParams({source_id: sourceId, path: path || ""});
+      const response = await fetch(`/api/source?${query}`);
+      if (!response.ok) throw new Error("Supporting source is unavailable");
+      return (await response.json()).path;
     }
 
     function bindOpenFileButtons(root) {
@@ -1805,7 +1820,7 @@
         el.onclick = (ev) => {
           ev.preventDefault();
           ev.stopPropagation();
-          openFilePath(el.getAttribute("data-open-file") || el.dataset.openFile);
+          openFilePath(el.getAttribute("data-open-file") || el.dataset.openFile, el.dataset.sourceId || "");
         };
       });
     }
@@ -1819,13 +1834,15 @@
         if (!path) {
           return `<span class="chip">${escapeHtml(name)}</span>`;
         }
-        return `<button type="button" class="chip-open" data-open-file="${escapeHtml(path)}" title="Open ${escapeHtml(name)}">${escapeHtml(name)}</button>`;
+        const anchor = s.anchors?.slice(0, 2).join(", ") || s.anchor || "";
+        const label = anchor ? `${name} · ${anchor}` : name;
+        return `<button type="button" class="chip-open" data-open-file="${escapeHtml(path)}" data-source-id="${escapeHtml(s.source_id || s.source_uid || "")}" title="Open ${escapeHtml(label)}">${escapeHtml(label)}</button>`;
       }).join("");
       const rest = list.slice(visible);
       const more = rest.length
         ? `<button type="button" class="chip-more" data-source-more="${escapeHtml(JSON.stringify(rest.map(s => ({
             path: s.path || "",
-            name: s.name || s.path || "File",
+            name: s.name || s.path || "File", anchors: s.anchors || [], source_id: s.source_id || s.source_uid || "",
           }))))}">+${rest.length} more ▾</button>`
         : "";
       return `<div class="source-line">${shown}${more}</div>`;
@@ -1853,6 +1870,7 @@
             openBtn.type = "button";
             openBtn.className = "chip-open";
             openBtn.setAttribute("data-open-file", s.path);
+            openBtn.dataset.sourceId = s.source_id || s.source_uid || "";
             openBtn.title = `Open ${s.name || s.path}`;
             openBtn.textContent = s.name || s.path;
             line.insertBefore(openBtn, btn);
@@ -2372,8 +2390,9 @@
           : (hit.anchor || (hit.ordinal != null ? `Part ${Number(hit.ordinal) + 1}` : ""));
         const citeBits = [kind, pageish, place, when, folder ? `in ${folder}` : ""].filter(Boolean);
         const snippet = (hit.text || hit.preview || hit.question || "").toString().slice(0, 220);
+        const sourceUrl = escapeHtml(sourceFileUrl(path, hit.source_id || hit.source_uid || ""));
         const preview = (hit.kind === "image" && path)
-          ? `<img class="preview" src="/api/file?path=${encodeURIComponent(path)}" alt="" loading="lazy" />`
+          ? `<img class="preview" src="${sourceUrl}" alt="" loading="lazy" />`
           : "";
         return `<article class="source">
           <div class="source-head">
@@ -2384,10 +2403,10 @@
           ${snippet ? `<div class="cite">${escapeHtml(snippet)}${snippet.length >= 220 ? "…" : ""}</div>` : ""}
           ${preview}
           <div class="actions">
-            ${path ? `<a class="btn primary" href="/api/file?path=${encodeURIComponent(path)}" target="_blank" rel="noopener">Open</a>` : ""}
-            ${path ? `<a class="btn" href="/api/file?path=${encodeURIComponent(path)}" download="${escapeHtml(name)}">Save a copy</a>` : ""}
-            ${path ? `<button class="btn" type="button" data-copy="${escapeHtml(path)}">Copy path</button>` : ""}
-            ${path ? `<button class="btn" type="button" data-reveal="${escapeHtml(path)}">Show folder</button>` : ""}
+            ${path ? `<a class="btn primary" href="${sourceUrl}" target="_blank" rel="noopener">Open</a>` : ""}
+            ${path ? `<a class="btn" href="${sourceUrl}" download="${escapeHtml(name)}">Save a copy</a>` : ""}
+            ${path ? `<button class="btn" type="button" data-copy="${escapeHtml(path)}" data-source-id="${escapeHtml(hit.source_id || hit.source_uid || "")}">Copy path</button>` : ""}
+            ${path ? `<button class="btn" type="button" data-reveal="${escapeHtml(path)}" data-source-id="${escapeHtml(hit.source_id || hit.source_uid || "")}">Show folder</button>` : ""}
           </div>
         </article>`;
       }).join("");
@@ -2398,7 +2417,7 @@
             ${shown.map(hit => {
               const path = hit.path || "";
               const name = (hit.name || path || "File").toString().split("/").pop();
-              return `<button type="button" class="chip" title="${escapeHtml(path)}" data-open="${escapeHtml(path)}">${escapeHtml(name)}</button>`;
+              return `<button type="button" class="chip" title="${escapeHtml(path)}" data-open="${escapeHtml(path)}" data-source-id="${escapeHtml(hit.source_id || hit.source_uid || "")}">${escapeHtml(name)}</button>`;
             }).join("")}
           </div>
           ${hits.length > 1 || restCount
@@ -2411,7 +2430,7 @@
               ${hits.map(hit => {
                 const path = hit.path || "";
                 const name = (hit.name || path || "File").toString().split("/").pop();
-                return `<button type="button" title="${escapeHtml(path)}" data-open="${escapeHtml(path)}">${escapeHtml(name)}</button>`;
+                return `<button type="button" title="${escapeHtml(path)}" data-open="${escapeHtml(path)}" data-source-id="${escapeHtml(hit.source_id || hit.source_uid || "")}">${escapeHtml(name)}</button>`;
               }).join("")}
             </div>` : ""}
         </div>
@@ -2437,10 +2456,16 @@
       });
       bindOpenFileButtons(els.sources);
       els.sources.querySelectorAll("[data-copy]").forEach(btn => {
-        btn.onclick = () => copyPath(btn.dataset.copy);
+        btn.onclick = async () => {
+          try { await copyPath(await currentSourcePath(btn.dataset.copy, btn.dataset.sourceId)); }
+          catch { toast("Supporting source is unavailable"); }
+        };
       });
       els.sources.querySelectorAll("[data-reveal]").forEach(btn => {
-        btn.onclick = () => showInFolder(btn.dataset.reveal);
+        btn.onclick = async () => {
+          try { await showInFolder(await currentSourcePath(btn.dataset.reveal, btn.dataset.sourceId)); }
+          catch { toast("Supporting source is unavailable"); }
+        };
       });
     }
 
@@ -3126,12 +3151,13 @@
             lines.push("Could not apply:");
             failed.forEach(item => lines.push(`• ${item.error}`));
           }
+          state.renamePlan = [];
+          await loadInfoAndFilters();
+          els.answer.hidden = false;
           els.answer.style.whiteSpace = "pre-wrap";
           els.answer.textContent = lines.join("\n");
-          state.renamePlan = [];
           els.sources.innerHTML = "";
           toast(applied.length ? "Changes applied" : "Could not apply changes");
-          await loadInfoAndFilters();
         };
       }
       if (cancelBtn) {

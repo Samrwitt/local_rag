@@ -1,0 +1,35 @@
+{
+  "full_checkpoint": {
+    "tests_run": 240,
+    "passed": 239,
+    "skipped": 1,
+    "seconds": 67.3
+  },
+  "stable_identity_recovery_ordered": {
+    "tests_run": 33,
+    "passed": 33,
+    "seconds": 1.999
+  },
+  "action_routing_final": {
+    "tests_run": 11,
+    "passed": 11,
+    "seconds": 0.831
+  },
+  "notes": [
+    "Browser discovered content-followup/rename precedence and appended-context parsing failures; both fixed and expanded browser workflow passed.",
+    "Full suite follows final action-routing changes.",
+    "Final retained full suite includes explicit original-request propagation; all passed except one optional vision skip."
+  ],
+  "final_retained_full": {
+    "tests_run": 242,
+    "passed": 241,
+    "skipped": 1,
+    "seconds": 61.685,
+    "command": "HF_HUB_OFFLINE=1 SHELF_FAST_INDEX=1 SHELF_ENABLE_FLORENCE=0 SHELF_ENABLE_PADDLEOCR=0 SHELF_ENABLE_QWEN_RERANK=0 PYTHONPATH=. .venv/bin/python -m unittest discover -s tests -v"
+  },
+  "final_original_request_focused": {
+    "tests_run": 17,
+    "passed": 17,
+    "seconds": 2.032
+  }
+}

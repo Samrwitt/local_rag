@@ -190,7 +190,7 @@ def build_chat_payload(
     return body
 
 
-def _post_json(url: str, body: dict, timeout: int = 45) -> dict:
+def _post_json(url: str, body: dict, timeout: int = 45, *, deadline: float | None = None, cancelled=None) -> dict:
     payload = json.dumps(body).encode("utf-8")
     req = request.Request(
         url,
@@ -198,8 +198,25 @@ def _post_json(url: str, body: dict, timeout: int = 45) -> dict:
         headers={"Content-Type": "application/json"},
         method="POST",
     )
+    started=time.perf_counter()
     with request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+        if not body.get('stream'):
+            return json.loads(resp.read().decode("utf-8"))
+        parts=[];first=None;final={}
+        for line in resp:
+            if cancelled and cancelled():raise TimeoutError('Local inference cancelled')
+            if deadline is not None and time.monotonic()>=deadline:raise TimeoutError('Local inference time budget reached')
+            if not line.strip():continue
+            item=json.loads(line)
+            if item.get('error'):raise ValueError('Local inference failed: '+str(item['error']))
+            content=(item.get('message') or {}).get('content') or ''
+            if content:
+                if first is None:first=(time.perf_counter()-started)*1000
+                parts.append(content)
+            if item.get('done'):final=item
+        if not final:raise ValueError('Local inference stream ended before completion')
+        return {**final,'message':{'content':''.join(parts)},'time_to_first_token_ms':first,
+                'request_ms':(time.perf_counter()-started)*1000}
 
 
 @timed('qwen_inference')

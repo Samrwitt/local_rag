@@ -24,3 +24,14 @@ Benchmark on actual target hardware and real English/Amharic files. Verify model
 | UI/API | FastAPI; optional MapLibre | https://fastapi.tiangolo.com/ | Present |
 
 Exclusive lazy loading: `local_rag.models.registry`. Details: `reports/MODEL_INTEGRATION_REPORT.md`.
+
+## 2026-12-11 — Demonstrated answering role
+
+Qwen3.5:0.8b remains the only answering/planning model used in this pass. No model/dependency
+was added. Current answering uses bounded task interpretation, source-aligned statement
+selection and relevance review; deterministic backend tools own calculations. Free-form
+inferred factual prose is not accepted on the model's own entailment judgment: an actual
+minimal pilot approved an unsupported relationship. Broader semantic planning and actual
+real-document questions remain partially verified/failed, as recorded in
+`reports/general_question_pipeline.md`. This role restriction does not change the existing
+opt-in model inventory or imply that all advertised candidate capabilities were demonstrated.

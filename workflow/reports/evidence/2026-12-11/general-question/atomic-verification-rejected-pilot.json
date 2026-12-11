@@ -1,0 +1,49 @@
+{
+  "passed": 5,
+  "cases": 6,
+  "results": [
+    {
+      "id": "paraphrase",
+      "expected": true,
+      "observed": true,
+      "passed": true,
+      "seconds": 2.01
+    },
+    {
+      "id": "role_reversal",
+      "expected": false,
+      "observed": false,
+      "passed": true,
+      "seconds": 1.165
+    },
+    {
+      "id": "cause",
+      "expected": true,
+      "observed": true,
+      "passed": true,
+      "seconds": 0.855
+    },
+    {
+      "id": "missing_entity",
+      "expected": false,
+      "observed": false,
+      "passed": true,
+      "seconds": 0.98
+    },
+    {
+      "id": "deduction",
+      "expected": true,
+      "observed": true,
+      "passed": true,
+      "seconds": 0.952
+    },
+    {
+      "id": "unsupported_relationship",
+      "expected": false,
+      "observed": true,
+      "passed": false,
+      "seconds": 0.848
+    }
+  ],
+  "limits": "Public development pilot, not held-out generalization; no private data."
+}

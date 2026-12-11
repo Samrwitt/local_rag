@@ -1,0 +1,27 @@
+{
+  "final_full": {
+    "run": 265,
+    "passed": 264,
+    "skipped": 1,
+    "seconds": 63.582
+  },
+  "previous_full": {
+    "run": 264,
+    "passed": 263,
+    "skipped": 1,
+    "seconds": 60.659
+  },
+  "launcher": {
+    "before": "failed: host/store unset",
+    "after": "passed default and explicit overrides",
+    "seconds": 0.083
+  },
+  "browser_ai": {
+    "overall": false,
+    "source_contract": true,
+    "minimum_aspects": false,
+    "clickable_source": true,
+    "independent_operations": "completed; original copy restored"
+  },
+  "scope_note": "Final shared scope precedes analysis/retrieval/direct extraction/investigation; final API repeat 19/19 with 20 repetitions and zero model calls."
+}

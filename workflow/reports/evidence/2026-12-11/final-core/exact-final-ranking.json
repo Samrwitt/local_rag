@@ -1,0 +1,317 @@
+{
+  "metrics": {
+    "cold_first_seconds": 0.18,
+    "median_seconds": 0.076,
+    "p95_seconds": 0.097,
+    "source_order_stable": true,
+    "warm_median_seconds": 0.076,
+    "warm_p95_seconds": 0.097
+  },
+  "baseline_ref": null,
+  "registered_files": 279878,
+  "chunks": 23559,
+  "runs": [
+    {
+      "iteration": 1,
+      "seconds": 0.18,
+      "stage_timings_ms": {
+        "query_normalization": 2.871,
+        "question_interpretation": 30.128,
+        "document_retrieval": 55.074,
+        "reranking": 5.553,
+        "retrieval": 179.312,
+        "complete_response": 179.58
+      },
+      "source_count": 1,
+      "expected_source_present": true,
+      "result_digest": "d9f5bd357b933a53af4e779acf66525854c83f3152a40c3eafae3ef5e04b114c"
+    },
+    {
+      "iteration": 2,
+      "seconds": 0.097,
+      "stage_timings_ms": {
+        "query_normalization": 0.217,
+        "question_interpretation": 2.78,
+        "document_retrieval": 46.147,
+        "reranking": 0.02,
+        "retrieval": 96.962,
+        "complete_response": 96.985
+      },
+      "source_count": 1,
+      "expected_source_present": true,
+      "result_digest": "d9f5bd357b933a53af4e779acf66525854c83f3152a40c3eafae3ef5e04b114c"
+    },
+    {
+      "iteration": 3,
+      "seconds": 0.086,
+      "stage_timings_ms": {
+        "query_normalization": 0.223,
+        "question_interpretation": 2.795,
+        "document_retrieval": 41.369,
+        "reranking": 0.018,
+        "retrieval": 85.906,
+        "complete_response": 85.925
+      },
+      "source_count": 1,
+      "expected_source_present": true,
+      "result_digest": "d9f5bd357b933a53af4e779acf66525854c83f3152a40c3eafae3ef5e04b114c"
+    },
+    {
+      "iteration": 4,
+      "seconds": 0.082,
+      "stage_timings_ms": {
+        "query_normalization": 0.21,
+        "question_interpretation": 2.65,
+        "document_retrieval": 34.876,
+        "reranking": 0.016,
+        "retrieval": 81.81,
+        "complete_response": 81.827
+      },
+      "source_count": 1,
+      "expected_source_present": true,
+      "result_digest": "d9f5bd357b933a53af4e779acf66525854c83f3152a40c3eafae3ef5e04b114c"
+    },
+    {
+      "iteration": 5,
+      "seconds": 0.076,
+      "stage_timings_ms": {
+        "query_normalization": 0.198,
+        "question_interpretation": 2.607,
+        "document_retrieval": 35.671,
+        "reranking": 0.02,
+        "retrieval": 76.081,
+        "complete_response": 76.102
+      },
+      "source_count": 1,
+      "expected_source_present": true,
+      "result_digest": "d9f5bd357b933a53af4e779acf66525854c83f3152a40c3eafae3ef5e04b114c"
+    },
+    {
+      "iteration": 6,
+      "seconds": 0.085,
+      "stage_timings_ms": {
+        "query_normalization": 0.223,
+        "question_interpretation": 2.987,
+        "document_retrieval": 43.622,
+        "reranking": 0.021,
+        "retrieval": 84.853,
+        "complete_response": 84.874
+      },
+      "source_count": 1,
+      "expected_source_present": true,
+      "result_digest": "d9f5bd357b933a53af4e779acf66525854c83f3152a40c3eafae3ef5e04b114c"
+    },
+    {
+      "iteration": 7,
+      "seconds": 0.082,
+      "stage_timings_ms": {
+        "query_normalization": 0.227,
+        "question_interpretation": 2.841,
+        "document_retrieval": 36.882,
+        "reranking": 0.017,
+        "retrieval": 81.812,
+        "complete_response": 81.83
+      },
+      "source_count": 1,
+      "expected_source_present": true,
+      "result_digest": "d9f5bd357b933a53af4e779acf66525854c83f3152a40c3eafae3ef5e04b114c"
+    },
+    {
+      "iteration": 8,
+      "seconds": 0.072,
+      "stage_timings_ms": {
+        "query_normalization": 0.199,
+        "question_interpretation": 2.586,
+        "document_retrieval": 33.594,
+        "reranking": 0.016,
+        "retrieval": 72.349,
+        "complete_response": 72.367
+      },
+      "source_count": 1,
+      "expected_source_present": true,
+      "result_digest": "d9f5bd357b933a53af4e779acf66525854c83f3152a40c3eafae3ef5e04b114c"
+    },
+    {
+      "iteration": 9,
+      "seconds": 0.071,
+      "stage_timings_ms": {
+        "query_normalization": 0.201,
+        "question_interpretation": 2.454,
+        "document_retrieval": 33.256,
+        "reranking": 0.016,
+        "retrieval": 70.49,
+        "complete_response": 70.506
+      },
+      "source_count": 1,
+      "expected_source_present": true,
+      "result_digest": "d9f5bd357b933a53af4e779acf66525854c83f3152a40c3eafae3ef5e04b114c"
+    },
+    {
+      "iteration": 10,
+      "seconds": 0.076,
+      "stage_timings_ms": {
+        "query_normalization": 0.236,
+        "question_interpretation": 2.69,
+        "document_retrieval": 33.833,
+        "reranking": 0.019,
+        "retrieval": 75.983,
+        "complete_response": 76.001
+      },
+      "source_count": 1,
+      "expected_source_present": true,
+      "result_digest": "d9f5bd357b933a53af4e779acf66525854c83f3152a40c3eafae3ef5e04b114c"
+    },
+    {
+      "iteration": 11,
+      "seconds": 0.076,
+      "stage_timings_ms": {
+        "query_normalization": 0.237,
+        "question_interpretation": 2.471,
+        "document_retrieval": 38.761,
+        "reranking": 0.017,
+        "retrieval": 75.565,
+        "complete_response": 75.582
+      },
+      "source_count": 1,
+      "expected_source_present": true,
+      "result_digest": "d9f5bd357b933a53af4e779acf66525854c83f3152a40c3eafae3ef5e04b114c"
+    },
+    {
+      "iteration": 12,
+      "seconds": 0.07,
+      "stage_timings_ms": {
+        "query_normalization": 0.365,
+        "question_interpretation": 3.015,
+        "document_retrieval": 30.936,
+        "reranking": 0.024,
+        "retrieval": 69.752,
+        "complete_response": 69.77
+      },
+      "source_count": 1,
+      "expected_source_present": true,
+      "result_digest": "d9f5bd357b933a53af4e779acf66525854c83f3152a40c3eafae3ef5e04b114c"
+    },
+    {
+      "iteration": 13,
+      "seconds": 0.076,
+      "stage_timings_ms": {
+        "query_normalization": 0.197,
+        "question_interpretation": 2.608,
+        "document_retrieval": 35.719,
+        "reranking": 0.019,
+        "retrieval": 76.108,
+        "complete_response": 76.125
+      },
+      "source_count": 1,
+      "expected_source_present": true,
+      "result_digest": "d9f5bd357b933a53af4e779acf66525854c83f3152a40c3eafae3ef5e04b114c"
+    },
+    {
+      "iteration": 14,
+      "seconds": 0.069,
+      "stage_timings_ms": {
+        "query_normalization": 0.195,
+        "question_interpretation": 2.43,
+        "document_retrieval": 31.772,
+        "reranking": 0.017,
+        "retrieval": 69.271,
+        "complete_response": 69.288
+      },
+      "source_count": 1,
+      "expected_source_present": true,
+      "result_digest": "d9f5bd357b933a53af4e779acf66525854c83f3152a40c3eafae3ef5e04b114c"
+    },
+    {
+      "iteration": 15,
+      "seconds": 0.072,
+      "stage_timings_ms": {
+        "query_normalization": 0.213,
+        "question_interpretation": 3.022,
+        "document_retrieval": 32.885,
+        "reranking": 0.018,
+        "retrieval": 71.478,
+        "complete_response": 71.513
+      },
+      "source_count": 1,
+      "expected_source_present": true,
+      "result_digest": "d9f5bd357b933a53af4e779acf66525854c83f3152a40c3eafae3ef5e04b114c"
+    },
+    {
+      "iteration": 16,
+      "seconds": 0.075,
+      "stage_timings_ms": {
+        "query_normalization": 0.198,
+        "question_interpretation": 2.575,
+        "document_retrieval": 32.887,
+        "reranking": 0.017,
+        "retrieval": 74.479,
+        "complete_response": 74.496
+      },
+      "source_count": 1,
+      "expected_source_present": true,
+      "result_digest": "d9f5bd357b933a53af4e779acf66525854c83f3152a40c3eafae3ef5e04b114c"
+    },
+    {
+      "iteration": 17,
+      "seconds": 0.076,
+      "stage_timings_ms": {
+        "query_normalization": 0.192,
+        "question_interpretation": 2.503,
+        "document_retrieval": 35.438,
+        "reranking": 0.017,
+        "retrieval": 75.843,
+        "complete_response": 75.861
+      },
+      "source_count": 1,
+      "expected_source_present": true,
+      "result_digest": "d9f5bd357b933a53af4e779acf66525854c83f3152a40c3eafae3ef5e04b114c"
+    },
+    {
+      "iteration": 18,
+      "seconds": 0.069,
+      "stage_timings_ms": {
+        "query_normalization": 0.204,
+        "question_interpretation": 2.667,
+        "document_retrieval": 32.211,
+        "reranking": 0.019,
+        "retrieval": 68.788,
+        "complete_response": 68.814
+      },
+      "source_count": 1,
+      "expected_source_present": true,
+      "result_digest": "d9f5bd357b933a53af4e779acf66525854c83f3152a40c3eafae3ef5e04b114c"
+    },
+    {
+      "iteration": 19,
+      "seconds": 0.079,
+      "stage_timings_ms": {
+        "query_normalization": 0.201,
+        "question_interpretation": 2.658,
+        "document_retrieval": 33.521,
+        "reranking": 0.017,
+        "retrieval": 78.661,
+        "complete_response": 78.679
+      },
+      "source_count": 1,
+      "expected_source_present": true,
+      "result_digest": "d9f5bd357b933a53af4e779acf66525854c83f3152a40c3eafae3ef5e04b114c"
+    },
+    {
+      "iteration": 20,
+      "seconds": 0.073,
+      "stage_timings_ms": {
+        "query_normalization": 0.204,
+        "question_interpretation": 2.622,
+        "document_retrieval": 32.665,
+        "reranking": 0.017,
+        "retrieval": 72.735,
+        "complete_response": 72.756
+      },
+      "source_count": 1,
+      "expected_source_present": true,
+      "result_digest": "d9f5bd357b933a53af4e779acf66525854c83f3152a40c3eafae3ef5e04b114c"
+    }
+  ],
+  "peak_python_rss_mib": 117.93,
+  "process_cpu_seconds": 3.744
+}

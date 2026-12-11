@@ -5,6 +5,7 @@ from __future__ import annotations
 from local_rag.performance import timed
 
 import threading
+import json
 from dataclasses import dataclass
 
 import numpy as np
@@ -50,6 +51,7 @@ class DenseIndex:
             self.lexical_cache = (scope, index)
             return index
 
+    @timed('semantic_retrieval')
     def scores(self, qvec: np.ndarray, top_n: int | None = None) -> list[tuple[str, float]]:
         if self.matrix.size == 0:
             return []
@@ -89,16 +91,17 @@ def invalidate() -> None:
 
 
 @timed('vector_index_load')
-def get_index(*, force: bool = False) -> DenseIndex:
+def get_index(*, force: bool = False, allowed_paths: set[str] | None = None) -> DenseIndex:
     global _cache, _cache_key
-    key = _key()
+    scope=frozenset(allowed_paths) if allowed_paths is not None else None
+    key=(*_key(),scope)
     with _lock:
         if not force and _cache is not None and _cache_key == key:
             return _cache
         with store.connect() as conn:
-            rows = conn.execute(
-                "SELECT id, path, ordinal, text, kind, captured_at, country, city, roles, vector FROM chunks"
-            ).fetchall()
+            query="SELECT c.id,c.path,c.ordinal,c.text,c.kind,c.captured_at,c.country,c.city,c.roles,c.vector,f.source_uid FROM chunks c LEFT JOIN files f ON f.path=c.path"
+            rows=conn.execute(query+(" WHERE c.path IN (SELECT value FROM json_each(?))" if scope is not None else ''),
+                              (json.dumps(sorted(scope)),) if scope is not None else ()).fetchall()
         ids: list[str] = []
         kept = []
         vectors = []

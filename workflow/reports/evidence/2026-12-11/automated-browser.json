@@ -1,0 +1,12 @@
+{
+  "ok": true,
+  "steps": [
+    "chat and file registry loaded",
+    "visible chat calculation with coverage",
+    "preview and apply real-file rename",
+    "history, preview and confirm undo",
+    "library navigation"
+  ],
+  "source_restored": true,
+  "rename_destination_absent": true
+}

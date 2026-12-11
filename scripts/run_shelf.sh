@@ -5,13 +5,13 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 export PYTHONPATH="$ROOT${PYTHONPATH:+:$PYTHONPATH}"
+export OLLAMA_MODELS="${OLLAMA_MODELS:-$ROOT/data/ollama-models}"
 
 LOG="$ROOT/data/shelf-launch.log"
 mkdir -p "$ROOT/data"
 chmod +x "$ROOT/Run-Shelf.sh" "$ROOT/scripts/run_shelf.sh" 2>/dev/null || true
 
-# Logs go to stderr (+ file) so command substitutions like PY="$(bootstrap)"
-# only capture the interpreter path on stdout.
+# Keep logs on stderr (+ file), separate from helper command output.
 log() { echo "[$(date '+%H:%M:%S')] $*" | tee -a "$LOG" >&2; }
 
 pause_if_needed() {
@@ -125,11 +125,12 @@ bootstrap() {
     fi
   fi
 
-  echo "$py"
+  SHELF_PYTHON="$py"
 }
 
-PY="$(bootstrap)"
-log "Starting Shelf with $PY"
+# Run in this shell: command substitution discards the runtime host exports.
+bootstrap
+log "Starting Shelf with $SHELF_PYTHON"
 # Clear EXIT trap so a clean exec does not look like failure.
 trap - EXIT
-exec "$PY" "$ROOT/desktop_app.py" --browser "$@"
+exec "$SHELF_PYTHON" "$ROOT/desktop_app.py" --browser "$@"

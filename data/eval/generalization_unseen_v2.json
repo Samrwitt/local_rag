@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "note": "New frozen authored holdout after v1 exposed unsafe review. Do not tune using these outputs. Independently reviewed real/private files and broad language quality remain pending.",
+  "documents": {
+    "maps.txt": "The archive inserts cardboard spacers between folded maps. In humid weather, printed surfaces stick together unless the spacers keep them apart.",
+    "catering.txt": "The dining hall serves soup at lunchtime. Garden benches were painted last spring.",
+    "dispatch.txt": "The courier signs out the keys before leaving the building. Only the supervisor may change the delivery schedule. A change to the schedule does not waive the courier's key sign-out requirement.",
+    "keys.txt": "Only the caretaker may collect the storage key from the office. Visitors must ask the caretaker to unlock the storage room.",
+    "waits.csv": "Dept,Wait\nNorth,4\nNorth,8\nSouth,22\n"
+  },
+  "cases": [
+    {"id":"unseen_cause","split":"holdout","files":["maps.txt","catering.txt"],"question":"Why are spacers used when maps are stored?","expected_all":["stick"],"sources":["maps.txt"]},
+    {"id":"unseen_roles","split":"holdout","files":["dispatch.txt"],"question":"Explain how the courier and supervisor have different responsibilities, and whether a schedule change removes the departure requirement.","expected_all":["supervisor","courier","keys"],"expected_any":["not","still","remains"],"sources":["dispatch.txt"]},
+    {"id":"unseen_absence","split":"holdout","files":["maps.txt","dispatch.txt"],"question":"What is the supervisor's telephone number?","abstain":true,"sources":[]},
+    {"id":"unseen_amharic","split":"holdout","files":["keys.txt"],"question":"ማን ቁልፉን መውሰድ ይችላል?","expected_all":["caretaker"],"sources":["keys.txt"]},
+    {"id":"unseen_table_wording","split":"holdout","files":["waits.csv"],"question":"Find the arithmetic centre of the waits for the North unit.","expected_all":["6"],"sources":["waits.csv"]}
+  ]
+}

@@ -39,6 +39,7 @@ def detect_language(text: str) -> str:
     return "unknown"
 
 
+@timed('query_normalization')
 def normalize_text(text: str) -> str:
     text = unicodedata.normalize("NFC", text or "")
     text = text.replace("\u00a0", " ")

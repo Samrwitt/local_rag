@@ -1,0 +1,15 @@
+{
+  "ok": false,
+  "steps": [
+    "chat and file registry loaded",
+    "visible chat calculation with coverage",
+    "visible filtered calculation",
+    "filter-preserving conversational follow-up",
+    "real-document language answer and persistent source identity"
+  ],
+  "error": "Error: UI wait timed out",
+  "page": "average score across all filesMean of Score across 5 files:\n\u2022 All records: mean: 80\nCoverage: 5/7 selected files; 5 rows; 0 exact file copies excluded. Only exact file copies were deduplicated; records without a chosen ID may still repeat. Incomplete: 2 files excluded, 0 missing and 0 invalid values; 0 conflicting record keys.scores0.csv \u00b7 line 2scores1.csv \u00b7 line 2scores2.csv \u00b7 line 2+2 more \u25betotal Score where Score above 80Sum of Score across 5 files:\n\u2022 All records: sum: 175\nCoverage: 5/7 selected files; 5 rows; 0 exact file copies excluded. 3 rows did not match the filters; 0 could not be evaluated. Only exact file copies were deduplicated; records without a chosen ID may still repeat. Incomplete: 2 files excluded, 0 missing and 0 invalid values; 0 conflicting record keys.scores3.csv \u00b7 line 2scores4.csv \u00b7 line 2what about median?Median of Score across 5 files:\n\u2022 All records: median: 87.5\nCoverage: 5/7 selected files; 5 rows; 0 exact file copies excluded. 3 rows did not match the filters; 0 could not be evaluated. Only exact file copies were deduplicated; records without a chosen ID may still repeat. Incomplete: 2 files excluded, 0 missing and 0 invalid values; 0 conflicting record keys.scores3.csv \u00b7 line 2scores4.csv \u00b7 line 2What language is notes.md written in?It\u2019s written in **English**.\n\nSource: notes.md\nLanguage identification is inferred from the indexed writing.notes.md \u00b7 Part 1Explain when the badge in development.txt stops letting someone in.The badge stops working when the assignment ends. (development.txt)development.txt \u00b7 Part 1",
+  "screen": "",
+  "source_restored": true,
+  "rename_destination_absent": true
+}

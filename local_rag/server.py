@@ -272,11 +272,10 @@ def _warm_models() -> None:
             pass
         try:
             from local_rag.embedder import warm
-            from local_rag.vector_index import get_index
 
-            # ONNX MiniLM only — do not warm CLIP (optional, pulls torch).
+            # Chunk snapshots load lazily for the selected chat. An eager global
+            # snapshot blocks scoped reads and allocates unrelated document text.
             warm()
-            get_index()
         except Exception:
             pass
         # Built-in local AI — prefer bundled weights (no network); else Ollama pull.
@@ -847,10 +846,29 @@ def _authorized_local_path(path: str) -> Path:
     return authorized_local_path(path)
 
 
+def _resolve_source_path(source_id, fallback_path=None):
+    from local_rag.provenance_ids import legacy_source_id
+    with store.connect() as conn:
+        row=conn.execute("SELECT path,name FROM files WHERE source_uid=? AND COALESCE(status,'active')!='missing'",(source_id,)).fetchone()
+        if row is None and fallback_path and source_id==legacy_source_id(fallback_path):
+            row=conn.execute("SELECT path,name FROM files WHERE path=? AND source_uid IS NULL AND COALESCE(status,'active')!='missing'",(fallback_path,)).fetchone()
+    if row is None:raise HTTPException(status_code=404,detail='The supporting source is no longer indexed')
+    target=_authorized_local_path(row['path'])
+    if not target.is_file():raise HTTPException(status_code=404,detail='The supporting source is unavailable')
+    return target
+
+
+@app.get('/api/source')
+def resolve_source(source_id:str,path:str|None=None):
+    target=_resolve_source_path(source_id,path)
+    return {'path':str(target),'name':target.name,'source_id':source_id}
+
+
 @app.get("/api/file")
-def open_file(path: str):
+def open_file(path: str | None = None, source_id: str | None = None):
     """Serve an indexed/authorized local file for preview (no arbitrary paths)."""
-    target = _authorized_local_path(path)
+    if not path and not source_id:raise HTTPException(status_code=400,detail='Choose a file or source')
+    target=_resolve_source_path(source_id,path) if source_id else _authorized_local_path(path)
     if not target.exists() or not target.is_file():
         raise HTTPException(status_code=404, detail="File not found")
     return FileResponse(target, filename=target.name)
@@ -922,7 +940,7 @@ def cancel_index():
             return {"ok": True, "state": _job["state"], "message": "Nothing to stop"}
         _job["cancel"] = True
         _job["pause"] = False
-        _job["log"].append("Stopping… finish the current file, then you can add again.")
+        _job["log"].append("Stopping… finishing files already in progress.")
         _job["log"] = _job["log"][-200:]
     return {"ok": True, "state": "cancelling"}
 
@@ -1168,8 +1186,10 @@ def _apply_source_filters(hits: list[dict], body: QueryRequest) -> list[dict]:
     out = []
     for hit in hits:
         path = hit.get("path") or ""
-        if body.folder and body.folder.lower() not in path.lower():
-            continue
+        if body.folder:
+            try:
+                if not path or not Path(path).expanduser().resolve().is_relative_to(Path(body.folder).expanduser().resolve()):continue
+            except OSError:continue
         if body.category:
             cat = (hit.get("category") or "").lower()
             if cat != body.category.lower():
@@ -1194,6 +1214,27 @@ def _apply_source_filters(hits: list[dict], body: QueryRequest) -> list[dict]:
             continue
         out.append(hit)
     return out
+
+
+def _investigation_scope(body,chat_id):
+    """Apply UI/chat restrictions in SQLite before loading source metadata."""
+    paths=set(store.list_chat_paths(chat_id)) if chat_id else None
+    clauses=[];params=[]
+    if paths is not None:
+        clauses.append('path IN (SELECT value FROM json_each(?))');params.append(json.dumps(sorted(paths)))
+    for field,value in [('kind',body.kind if body.kind!='any' else None),('category',body.category),
+                        ('country',body.country),('city',body.city)]:
+        if value:clauses.append(f'{field} = ? COLLATE NOCASE');params.append(value)
+    if body.folder:
+        folder=str(Path(body.folder).expanduser().resolve()).rstrip('/')
+        clauses.append('(path=? OR substr(path,1,?)=?)');params.extend([folder,len(folder)+1,folder+'/'])
+    for field,op,value in [('size','>=',body.size_min),('size','<=',body.size_max),
+                          ('captured_at','>=',body.date_from),('captured_at','<=',body.date_to+'T23:59:59.999999' if body.date_to else None)]:
+        if value is not None:clauses.append(f'{field} {op} ?');params.append(value)
+    if body.year:clauses.append('captured_at LIKE ?');params.append(body.year+'%')
+    if not clauses:return None
+    with store.connect() as conn:
+        return {row['path'] for row in conn.execute('SELECT path FROM files WHERE '+' AND '.join(clauses),params)}
 
 
 def _should_polish_with_llm(result: dict, question: str) -> bool:
@@ -1278,6 +1319,7 @@ def query(body: QueryRequest):
     if chat_id:
         store.append_chat_message(chat_id, "user", question)
     from local_rag.collection_analysis import try_question
+    query_scope=_investigation_scope(body,chat_id)
     previous_plan = None
     if chat_id:
         with store.connect() as conn:
@@ -1289,26 +1331,33 @@ def query(body: QueryRequest):
                     pass
 
     with interactive_session():
-        analysis = try_question(question, allowed_paths=set(store.list_chat_paths(chat_id)) if chat_id else None,
+        analysis = try_question(question, allowed_paths=query_scope,
                                 folder=body.folder, previous_plan=previous_plan)
     if analysis is not None:
         if analysis.get('needs_clarification') and analysis.get('available_columns') and resolved_answer_mode(body.mode) not in {'local', 'verified', 'gemini', 'ai'}:
             from local_rag.collection_analysis import interpret_analysis
             url, model = resolved_ollama(body.llm_base_url, body.llm_model)
             with interactive_session():
-                analysis = interpret_analysis(question, analysis, allowed_paths=set(store.list_chat_paths(chat_id)) if chat_id else None,
+                analysis = interpret_analysis(question, analysis, allowed_paths=query_scope,
                                               base_url=url, model=model)
         if not analysis.get('calculated') and analysis.get('results') and resolved_answer_mode(body.mode) not in {'local', 'verified', 'gemini', 'ai'}:
             from local_rag.collection_analysis import synthesize_evidence
             url, model = resolved_ollama(body.llm_base_url, body.llm_model)
             with interactive_session():
-                analysis = synthesize_evidence(analysis, question, base_url=url, model=model)
+                if not analysis.get('source_analysis_complete'):
+                    from local_rag.question_execution import execute_question
+                    source_hits=[{'path':item['path'],'name':item['name']} for item in analysis['results']]
+                    scoped_paths={item['path'] for item in analysis['results']}
+                    investigated=execute_question(question,source_hits,allowed_paths=scoped_paths,base_url=url,model=model)
+                    analysis={**analysis,**investigated,'complete':analysis.get('complete',False) and not investigated.get('answer_incomplete',True)}
+                else:
+                    analysis = synthesize_evidence(analysis, question, base_url=url, model=model)
         payload = {**analysis, "question": question, "intent": "collection_analysis", "mode": "local",
                    "llm_used": bool(analysis.get('llm_used')), "chat_id": chat_id, "session_id": chat_id,
                    "abstained": not bool(analysis.get("results")), "needs_confirm": False}
         if chat_id:
             store.append_chat_message(chat_id, "assistant", analysis["answer"],
-                                      meta={"sources": analysis.get("sources", []), "coverage": analysis.get("coverage", {}), 'analysis_plan': analysis.get('plan')})
+                                      meta={"sources": analysis.get("sources", []), "coverage": analysis.get("coverage", {}), 'analysis_plan': analysis.get('plan'),'execution':analysis.get('execution'),'claims':analysis.get('claims',[]),'evidence':analysis.get('evidence',[]),'grounding':analysis.get('grounding')})
         return payload
     # Yield CPU/RAM from indexing workers; unload exclusive vision/OCR models.
     with interactive_session(hold_s=3.0):
@@ -1327,20 +1376,42 @@ def query(body: QueryRequest):
             country=body.country or None,
             year=body.year or None,
             city=body.city or None,
+            allowed_paths=query_scope,
         )
     hits = _apply_source_filters(result.get("sources") or [], body)[: body.k]
     # Indexed factual extraction is independent of generative model mode/status.
     # Inspect all chunks in each selected file so a late section is not omitted.
     direct_answer = None
+    direct_grounding = None
     direct_plan = classify_question(result.get('resolved_question') or question)
+    file_action_flow=bool(result.get('rename_plan') or result.get('rename_result') or result.get('needs_confirm') or result.get('intent') in {'file_rename','file_action_guided','needs_file_access'})
+    if file_action_flow:
+        from dataclasses import replace
+        direct_plan=replace(direct_plan,intent='file_operation',needs_content=False,needs_llm=False,needs_vision=False,needs_language_id=False)
     if direct_plan.needs_content and hits:
-        from local_rag.content_inspect import extraction_direct_answer, language_direct_answer
+        from local_rag.content_inspect import _requested_source_hits
+        selected_hits=_requested_source_hits(question,hits)
+        if not selected_hits:
+            result.update(answer='Choose the exact named source first; it was missing or ambiguous in these results.',abstained=True,needs_clarification=True)
+        hits=selected_hits
+    if direct_plan.needs_content and hits:
+        from local_rag.content_inspect import extraction_grounded_answer, language_grounded_answer
         complete_hits = []
         with store.connect() as conn:
             for hit in hits:
-                chunks = conn.execute('SELECT text FROM chunks WHERE path=? ORDER BY ordinal', (hit.get('path'),)).fetchall()
-                complete_hits.append({**hit, 'text': '\n'.join(row['text'] or '' for row in chunks) or hit.get('text', '')})
-        direct_answer = language_direct_answer(complete_hits) if direct_plan.needs_language_id else extraction_direct_answer(result.get('resolved_question') or question, complete_hits)
+                chunks = conn.execute('SELECT ordinal,text FROM chunks WHERE path=? ORDER BY ordinal', (hit.get('path'),)).fetchall()
+                segments=[];offset=0
+                for chunk in chunks:
+                    length=len(chunk['text'] or '')
+                    segments.append({'ordinal':chunk['ordinal'],'start':offset,'end':offset+length});offset+=length+1
+                complete_hits.append({**hit,'text':'\n'.join(row['text'] or '' for row in chunks) or hit.get('text',''),
+                                      'ordinal':None,'text_segments':segments,'text_origin':'joined_indexed_chunks'})
+        if direct_plan.needs_language_id:
+            direct_grounding = language_grounded_answer(complete_hits)
+            direct_answer = direct_grounding.get('answer') if direct_grounding else None
+        else:
+            direct_grounding = extraction_grounded_answer(question,complete_hits)
+            direct_answer = direct_grounding.get('answer') if direct_grounding else None
         if direct_answer:
             result['answer'] = direct_answer
             result['abstained'] = False
@@ -1360,12 +1431,27 @@ def query(body: QueryRequest):
             validate_inference_url(ollama_url)
         except (PermissionError, ValueError) as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
-    polish = not direct_answer and _should_polish_with_llm(result, question)
+    polish = not file_action_flow and not direct_answer and _should_polish_with_llm(result, question)
     # Content/extraction/language asks always continue past filename lists.
-    if not direct_answer and classify_question(result.get("resolved_question") or question).needs_content and hits:
+    if not direct_answer and direct_plan.needs_content and hits:
         polish = True
     # Keep AI runtime warm in the background, but don't block overview/metadata on it.
     ai = get_ai_status()
+    objective_route=None
+    objective_elapsed=0.0
+    if (mode in {'ollama','llm'} and not file_action_flow and not direct_answer
+            and direct_plan.intent=='file_retrieval' and hits
+            and ai.get('reachable') and ai.get('model_ready')):
+        from local_rag.question_execution import route_objective
+        # Keep an explicit existing filename lookup on its deterministic path.
+        exact_lookup=any(re.fullmatch(r'\s*(?:(?:please\s+)?(?:find|open|locate|show(?: me)?|where is)\s+(?:my\s+)?)?["\']?'+re.escape(hit.get('name') or '')+r'["\']?[?!.]?\s*',question,re.I) for hit in hits if hit.get('name'))
+        table_scope=all(str(hit.get('name') or '').lower().endswith(('.csv','.tsv','.xlsx','.xlsm')) for hit in hits)
+        if not exact_lookup and (len(question.split())>=5 or table_scope):
+            route_started=time.monotonic()
+            with interactive_session():
+                objective_route=route_objective(question,hits,base_url=ollama_url,model=ollama_model)
+            objective_elapsed=time.monotonic()-route_started
+            if objective_route in {'content','analysis'}:polish=True
     if mode == "ollama" and polish and not (ai.get("reachable") and ai.get("model_ready")):
         if ai.get("phase") in {"idle", "needs_install", "error"}:
             if bundled_model_dir():
@@ -1374,7 +1460,7 @@ def query(body: QueryRequest):
                 ensure_runtime_async(
                     model=ollama_model,
                     base_url=ollama_url,
-                    pull_if_missing=True,
+                    pull_if_missing=False,
                 )
     effective_mode = mode
     if mode in {"ollama", "llm", "gemini", "ai"} and not polish:
@@ -1390,6 +1476,7 @@ def query(body: QueryRequest):
         "confidence": result.get("confidence"),
         "abstained": result.get("abstained") or not hits,
         "needs_access": bool(result.get("needs_access")),
+        "needs_clarification": bool(result.get('needs_clarification')),
         "access_kind": result.get("access_kind"),
         "needs_confirm": bool(result.get("needs_confirm")),
         "rename_plan": result.get("rename_plan") or [],
@@ -1400,9 +1487,15 @@ def query(body: QueryRequest):
         "llm_skipped": "indexed_content_extraction" if direct_answer else (None if polish else "overview_or_metadata"),
         "answer": result.get("answer"),
         "llm_error": None,
+        "claims": result.get('claims') or [],
+        "evidence": result.get('evidence') or [],
+        "grounding": result.get('grounding'),
         "preview": local_preview(question, hits, result=result),
         "permissions": load_permissions(),
     }
+    if objective_route:
+        payload['objective_route']=objective_route
+        payload['llm_used']=True
     if mode in {'local', 'verified'} and hits and not direct_answer and direct_plan.intent == 'information_extraction':
         from local_rag.content_inspect import _question_field
         requested_field = _question_field(result.get('resolved_question') or question)
@@ -1413,171 +1506,25 @@ def query(body: QueryRequest):
 
     # Content / extraction asks: inspect file contents even if retrieval already
     # returned a filename list (that list is evidence, not the final answer).
-    q_plan = classify_question(result.get("resolved_question") or question)
+    q_plan = direct_plan
     if (
         (polish or q_plan.needs_content)
         and not direct_answer
         and mode not in {"local", "verified"}
-        and hits
+        and not payload.get('needs_access')
+        and not payload.get('needs_clarification')
     ):
         if mode in {"ollama", "llm"}:
-            try:
-                from local_rag.ai_tools import TOOL_SCHEMAS, scoped_tool_executor
-
-                tool_executor = scoped_tool_executor(
-                    set(store.list_chat_paths(chat_id)) if chat_id else None
-                )
-                from local_rag.content_inspect import (
-                    enrich_hits_for_question,
-                    extraction_direct_answer,
-                    hits_have_usable_text,
-                    language_direct_answer,
-                )
-
-                with interactive_session(hold_s=8.0):
-                    enriched = enrich_hits_for_question(
-                        result.get("resolved_question") or question,
-                        hits,
-                        max_files=2,
-                    )
-                if enriched:
-                    hits = enriched
-                    payload["sources"] = hits
-                    payload["stages"] = {
-                        **(payload.get("stages") or {}),
-                        "content_inspected": True,
-                        "question_intent": q_plan.intent,
-                    }
-
-                # Fast paths: answer from indexed/OCR text before any LLM.
-                direct = None
-                resolved_q = result.get("resolved_question") or question
-                if q_plan.needs_language_id:
-                    direct = language_direct_answer(hits)
-                    if direct:
-                        payload["answer"] = direct
-                        payload["llm_used"] = False
-                        payload["llm_skipped"] = "language_detector"
-                        payload["mode"] = "local"
-                        payload["intent"] = "language_identification"
-                if direct is None and (
-                    q_plan.intent
-                    in {
-                        "information_extraction",
-                        "attribute_identification",
-                        "reasoning",
-                    }
-                    or q_plan.needs_content
-                ):
-                    direct = extraction_direct_answer(resolved_q, hits)
-                    if direct:
-                        payload["answer"] = direct
-                        payload["llm_used"] = False
-                        payload["llm_skipped"] = "text_extraction"
-                        payload["mode"] = "local"
-                        payload["intent"] = q_plan.intent
-
-                # Performance: images → metadata + OCR text only. Skip vision
-                # payloads when usable text already exists (avoids multi-minute hangs).
-                use_vision = bool(q_plan.needs_vision) and not hits_have_usable_text(hits)
-                image_paths: list[str] = []
-                if use_vision:
-                    image_paths = [
-                        h["path"]
-                        for h in hits
-                        if h.get("path")
-                        and Path(h["path"]).is_file()
-                        and (
-                            str(h.get("kind") or h.get("source_type") or "").lower()
-                            in {"image", "photo", "picture"}
-                        )
-                    ][:1]
-
-                if direct is None:
-                    # First pass: no tools (faster). Tools only if answer still incomplete.
-                    ai_result = call_local_ai(
-                        question,
-                        hits,
-                        model=ollama_model,
-                        base_url=ollama_url,
-                        images=image_paths or None,
-                        tools=None,
-                        tool_executor=None,
-                        timeout=45,
-                        max_tool_rounds=1,
-                    )
-                    if ai_result.get("ok") and ai_result.get("answer"):
-                        payload["answer"] = ai_result["answer"]
-                        payload["llm_used"] = True
-                        payload["llm_provider"] = "ollama"
-                        payload["llm_model"] = ai_result.get("model") or ollama_model
-                        payload["llm_latency_ms"] = ai_result.get("latency_ms")
-                        payload["mode"] = "ollama"
-                    else:
-                        request_body = llm_request_body(question, hits, ollama_model)
-                        try:
-                            payload["answer"] = call_llm(
-                                ollama_url, ollama_model, body.llm_api_key, request_body
-                            )
-                            payload["llm_used"] = True
-                            payload["llm_provider"] = "ollama"
-                            payload["llm_model"] = ollama_model
-                            payload["mode"] = "ollama"
-                        except Exception as llm_exc:  # noqa: BLE001
-                            payload["llm_error"] = str(llm_exc)
-                        if ai_result.get("error"):
-                            payload["llm_fallback"] = ai_result["error"]
-
-                # Validation: extraction/language must not end as a bare file list.
-                if not answer_addresses_question(
-                    resolved_q,
-                    payload.get("answer") or "",
-                ):
-                    payload["answer_incomplete"] = True
-                    # One bounded retry with tools, still no heavy vision spam.
-                    retry_q = (
-                        resolved_q
-                        + "\n\nAnswer the question directly using the source text/OCR. "
-                        "Do not only list file names. If the value is missing, say so."
-                    )
-                    retry = call_local_ai(
-                        retry_q,
-                        hits,
-                        model=ollama_model,
-                        base_url=ollama_url,
-                        images=None,
-                        tools=TOOL_SCHEMAS,
-                        tool_executor=tool_executor,
-                        timeout=45,
-                        max_tool_rounds=2,
-                    )
-                    if retry.get("ok") and retry.get("answer"):
-                        payload["answer"] = retry["answer"]
-                        payload["llm_used"] = True
-                        payload["llm_provider"] = "ollama"
-                        payload["llm_model"] = retry.get("model") or ollama_model
-                        payload["llm_latency_ms"] = (
-                            (payload.get("llm_latency_ms") or 0)
-                            + (retry.get("latency_ms") or 0)
-                        )
-                        if retry.get("tool_calls"):
-                            payload["llm_tool_calls"] = retry["tool_calls"]
-                        payload["answer_incomplete"] = not answer_addresses_question(
-                            question, payload["answer"]
-                        )
-            except Exception as exc:
-                payload["llm_error"] = str(exc)
-                # Keep extractive answer; chat stays usable without the multimodal model.
-                payload["mode"] = "local"
-                payload["ai"] = get_ai_status()
-                if not payload.get("answer") or (
-                    q_plan.needs_content
-                    and not answer_addresses_question(question, payload.get("answer") or "")
-                ):
-                    payload["answer"] = (
-                        "I found matching files but could not finish reading their contents yet. "
-                        "Local AI may still be starting — open Settings → Set up / repair AI, then ask again."
-                    )
+            from local_rag.question_execution import execute_question
+            scope=query_scope
+            with interactive_session():
+                investigated=execute_question(result.get('resolved_question') or question,hits,
+                    allowed_paths=scope,base_url=ollama_url,model=ollama_model,seconds=max(.1,90-objective_elapsed),max_calls=4 if objective_route else 5)
+            payload.update(investigated)
+            if objective_route:payload['llm_used']=True
+            if investigated.get('calculated'):payload['intent']='collection_analysis'
+            payload.update(llm_provider='ollama' if investigated.get('llm_used') else None,
+                           llm_model=ollama_model,mode='ollama' if investigated.get('llm_used') else 'local')
         elif mode in {"gemini", "ai"}:
             perms = load_permissions()
             if not perms.get("external_llm"):
@@ -1602,15 +1549,24 @@ def query(body: QueryRequest):
         elif mode not in {"local", "verified", "gemini", "ai", "ollama", "llm"}:
             raise HTTPException(status_code=400, detail=f"Unknown mode: {body.mode}")
 
+    if direct_grounding:
+        payload.update(direct_grounding)
+    if q_plan.needs_content and payload.get('abstained') and not payload.get('grounding'):
+        payload.update(claims=[],evidence=[],sources=[],grounding={'valid':True,'mode':'insufficient_evidence','inferred':False})
+    if q_plan.needs_content and hits and not payload.get('grounding') and not q_plan.needs_language_id:
+        payload.update(answer='I found file text, but could not establish an answer to this question. Enable local AI for further interpretation, or ask for a specific field.',
+                       claims=[],evidence=[],sources=[],abstained=True,answer_incomplete=True,llm_used=False,
+                       failure={'reason':'interpretation_unavailable'},
+                       grounding={'valid':True,'mode':'interpretation_unavailable','inferred':False})
+
     # Keep chat answers short and organized (fact first, clean Source line).
     try:
         from local_rag.answer_format import organize_answer
 
-        payload["answer"] = organize_answer(
-            payload.get("answer") or "",
-            question=question,
-            sources=payload.get("sources") or hits,
-        )
+        if not payload.get('grounding'):
+            payload["answer"] = organize_answer(
+                payload.get("answer") or "",question=question,sources=payload.get("sources") or hits)
+
     except Exception:
         pass
 
@@ -1652,17 +1608,20 @@ def query(body: QueryRequest):
             "assistant",
             payload.get("answer") or "",
             meta={
-                "sources": [
-                    {"path": h.get("path"), "name": h.get("name"), "kind": h.get("kind")}
-                    for h in (payload.get("sources") or [])[:12]
-                ],
-                "intent": result.get("intent"),
+                "sources": payload.get('sources') or [],
+                "claims": payload.get('claims') or [],
+                "evidence": payload.get('evidence') or [],
+                "grounding": payload.get('grounding'),
+                "intent": payload.get("intent"),
                 "llm_used": bool(payload.get("llm_used")),
                 "needs_access": bool(result.get("needs_access")),
                 "access_kind": result.get("access_kind"),
                 "needs_confirm": bool(result.get("needs_confirm")),
                 "rename_plan": result.get("rename_plan") or [],
                 "indexing": coverage,
+                "execution": payload.get("execution"),
+                "analysis_plan": payload.get("plan"),
+                "failure": payload.get("failure"),
             },
         )
     return payload

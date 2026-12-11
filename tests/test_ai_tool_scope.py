@@ -66,3 +66,13 @@ class AiToolScopeTests(unittest.TestCase):
             self.assertEqual(retrieve.call_args.kwargs['allowed_paths'], frozenset({str(self.allowed)}))
             execute_tool('file_search', {'query': 'notes'})
             self.assertIsNone(retrieve.call_args.kwargs['allowed_paths'])
+
+    def test_model_cannot_invent_record_deduplication(self):
+        result={'coverage':{},'complete':True,'results':[],'answer':'checked','calculated':True}
+        with patch('local_rag.collection_analysis.analyze',return_value=result) as analyze:
+            run=scoped_tool_executor({str(self.allowed)},question='average Score across all files')
+            run('collection_analysis',{'operation':'mean','field':'Score','record_keys':['Student']})
+            self.assertEqual(analyze.call_args.args[0].record_keys,[])
+            run=scoped_tool_executor({str(self.allowed)},question='average Score, deduplicate by Student')
+            run('collection_analysis',{'operation':'mean','field':'Score','record_keys':['Student']})
+            self.assertEqual(analyze.call_args.args[0].record_keys,['Student'])

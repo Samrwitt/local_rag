@@ -1,0 +1,22 @@
+{
+  "ok": false,
+  "steps": [
+    "chat and file registry loaded",
+    "visible chat calculation with coverage",
+    "visible filtered calculation",
+    "filter-preserving conversational follow-up",
+    "real-document language answer and persistent source identity",
+    "visible local-Qwen answer is incomplete",
+    "preview and apply real-file rename",
+    "saved source click opens same file after rename and chat refresh",
+    "history, preview and confirm undo",
+    "library navigation"
+  ],
+  "ai": {
+    "source_contract": true,
+    "minimum_aspects": false,
+    "clickable_source": true
+  },
+  "source_restored": true,
+  "rename_destination_absent": true
+}

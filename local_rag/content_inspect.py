@@ -5,6 +5,8 @@ Prefer cached chunks / OCR. Only process the strongest few candidates.
 
 from __future__ import annotations
 
+from local_rag.performance import timed
+
 import logging
 import re
 from pathlib import Path
@@ -356,8 +358,24 @@ def _normalize_field(field: str) -> str:
     return f.strip()
 
 
+def _requested_source_hits(question,hits):
+    context=question.strip().rstrip('?.!')
+    mentioned=[hit for hit in hits if hit.get('name') and re.search(r'(?<![\w.-])'+re.escape(hit['name'])+r'(?![\w.-])',context,re.I)]
+    named=re.findall(r"""[^\s"']+\.(?:pdf|docx|pptx|xlsx|xlsm|csv|txt|md|png|jpe?g|tiff?|webp)\b""",context,re.I)
+    if named and any(not any(hit['name'].casefold().endswith(Path(name).name.casefold()) for hit in mentioned) for name in named):return []
+    if mentioned:
+        paths=[hit for hit in mentioned if hit.get('path') and hit['path'] in context]
+        if paths:return paths
+        by_name={}
+        for hit in mentioned:by_name.setdefault(hit['name'].casefold(),set()).add(hit.get('path'))
+        if any(len(paths)>1 for paths in by_name.values()):return []
+        return mentioned
+    return hits
+
+
 def _question_field(question: str) -> str | None:
     q = (question or "").strip()
+    q=re.sub(r'''\s+(?:in|from|on)\s+(?:["'][^"']+\.[A-Za-z]{2,8}["']|[^\s?]+\.[A-Za-z]{2,8})[?!.]?\s*$''','',q,flags=re.I)
     from local_rag.preprocess import prepare_query
     prepared = prepare_query(q)
     if any(hint.startswith('spell_corrected:') for hint in prepared.intent_hints):
@@ -452,7 +470,7 @@ def _label_patterns(field: str, *, kind: str) -> list[re.Pattern[str]]:
         suffix = r"\s*(?:number|no\.?|#)" if re.search(r"\b(number|no)\b|#", field, re.I) else r"(?:\s*(?:number|no\.?|#))?"
         return [re.compile(rf"\b{joined}{suffix}\s*[:\-–]?\s*([A-Za-z0-9][A-Za-z0-9._/\-]{{2,}})", re.I)]
     if kind == 'generic':
-        return [re.compile(rf'^\s*{joined}[ \t]*(?:[:–-]\s*|\n\s*)([^\r\n]{{1,600}})$', re.I | re.M)]
+        return [re.compile(rf'^\s*(?:Slide \d+:[ \t]*)?{joined}[ \t]*(?:[:–-]\s*|\n\s*)([^\r\n]{{1,600}})$', re.I | re.M)]
     # Name / generic: capture words after the label (same or next line).
     return [
         re.compile(
@@ -645,7 +663,7 @@ def extraction_direct_answer(question: str, hits: list[dict]) -> str | None:
     if not field:
         return None
     kind = _field_kind(field)
-    for hit in hits:
+    for hit in _requested_source_hits(question,hits):
         text = (hit.get("text") or "").strip()
         if len(text) < 12:
             continue
@@ -654,6 +672,9 @@ def extraction_direct_answer(question: str, hits: list[dict]) -> str | None:
         value = _value_near_label(text_body, field)
         if not value:
             continue
+        from local_rag.fact_answers import _NUMBER
+        # A vector of numbers needs its column labels; it is not one scalar fact.
+        if re.fullmatch('(?:'+_NUMBER+r'\s+)+'+_NUMBER,value):continue
         name = hit.get("name") or Path(hit.get("path") or "").name or "a matching file"
         if kind == "date" and re.search(r"expir", field):
             lead = f"It expires on **{value}**."
@@ -673,3 +694,58 @@ def extraction_direct_answer(question: str, hits: list[dict]) -> str | None:
 
 def hits_have_usable_text(hits: list[dict], *, min_chars: int = 80) -> bool:
     return any(len((h.get("text") or "").strip()) >= min_chars for h in hits or [])
+
+
+@timed('content_inspection')
+def extraction_grounded_answer(question: str, hits: list[dict]) -> dict | None:
+    """Bind deterministic label extraction to the actual window that reproduces it."""
+    from local_rag.grounding import evidence_item, source_cards, identity
+    from local_rag.fact_answers import numeric_fact_answer
+    numeric=numeric_fact_answer(question,hits)
+    if numeric:return numeric
+    field=_question_field(question)
+    if not field:return None
+    for hit in _requested_source_hits(question,hits):
+        answer=extraction_direct_answer(question,[hit])
+        if not answer:continue
+        text=hit.get('text') or ''
+        value=_value_near_label(re.sub(r'^\[Detected document language:[^\]]+\]\s*','',text),field)
+        candidates=[]
+        tokens=[token for token in re.findall(r'\w{3,}',field) if token.lower() not in {'the','what','does'}]
+        pattern='|'.join(re.escape(token) for token in tokens)
+        if pattern:
+            for match in list(re.finditer(pattern,text,re.I))[:32]:
+                start=max(0,text.rfind('\n',0,max(0,match.start()-120))+1)
+                end=text.find('\n',min(len(text),match.end()+240))
+                candidates.append((start,len(text) if end<0 else end))
+        candidates.append((0,len(text)))
+        for start,end in candidates:
+            quote=text[start:end]
+            if _value_near_label(quote,field)!=value:continue
+            item=evidence_item(hit,quote,start=start,end=end)
+            claim={'claim_id':identity(['extraction',item['evidence_id'],field,value]),'kind':'extracted',
+                   'field':field,'value':value,'text':answer,'method':'label_extraction',
+                   'evidence_ids':[item['evidence_id']],'source_ids':[item['source_id']]}
+            return {'answer':answer,'claims':[claim],'evidence':[item],'sources':source_cards([item]),
+                    'grounding':{'valid':True,'mode':'deterministic_label_extraction','inferred':False},'abstained':False}
+    return None
+
+
+@timed('content_inspection')
+def language_grounded_answer(hits: list[dict]) -> dict | None:
+    """Language is a derived classification, not a statement quoted from a file."""
+    from local_rag.grounding import evidence_item, source_cards, identity
+    for hit in hits:
+        answer=language_direct_answer([hit])
+        if not answer:continue
+        text=hit.get('text') or ''
+        detected=hit.get('language_detection') or detect_text_language(text)
+        item=evidence_item({**hit,'record_digest':identity(text)},text[:600],start=0,end=min(600,len(text)))
+        claim={'claim_id':identity(['language',item['evidence_id'],detected]),'kind':'inferred',
+               'text':answer,'method':'script_and_word_language_detection','language':detected.get('language'),
+               'confidence':detected.get('confidence'),'evidence_ids':[item['evidence_id']],
+               'source_ids':[item['source_id']],'input_text_digest':identity(text)}
+        return {'answer':answer+'\nLanguage identification is inferred from the indexed writing.',
+                'claims':[claim],'evidence':[item],'sources':source_cards([item]),'abstained':False,
+                'grounding':{'valid':True,'mode':'deterministic_language_classification','inferred':True}}
+    return None

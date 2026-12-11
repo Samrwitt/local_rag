@@ -91,3 +91,32 @@ class ContentCoverageTests(unittest.TestCase):
             self.assertIn('A2:0001',text)
             self.assertIn('B2:USD 42',text)
             self.assertIn('C2:50.0%',text)
+
+    def test_pptx_paragraphs_keep_generic_labeled_values_extractable(self):
+        from pptx import Presentation
+        from pptx.util import Inches
+        from local_rag.content_inspect import _value_near_label
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/'labels.pptx';book=Presentation();slide=book.slides.add_slide(book.slide_layouts[6])
+            slide.shapes.add_textbox(Inches(1),Inches(1),Inches(7),Inches(4)).text='Instrument checks\nMode setting: low power\nReview owner: Field team'
+            book.save(path);text=_extract_pptx(path).text
+            self.assertIn('\nMode setting:',text)
+            self.assertEqual(_value_near_label(text,'mode setting'),'low power')
+            self.assertEqual(_value_near_label('Slide 1: Mode setting: low power','mode setting'),'low power')
+
+    def test_fast_document_profile_skips_deep_parser_and_invalidates_policy_revision(self):
+        from unittest.mock import patch
+        from pptx import Presentation
+        from pptx.util import Inches
+        from local_rag.extract import extract,Extracted
+        from local_rag.ops.limits import extraction_revision
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/'profile.pptx';book=Presentation();slide=book.slides.add_slide(book.slide_layouts[6])
+            slide.shapes.add_textbox(Inches(1),Inches(1),Inches(5),Inches(2)).text='Native field: retained';book.save(path)
+            with patch.dict('os.environ',{'SHELF_FAST_INDEX':'1','SHELF_ENABLE_DOCLING':'0'}),patch('local_rag.extract._try_docling',side_effect=AssertionError('fast path must not instantiate Docling')):
+                result=extract(path);fast_revision=extraction_revision(path)
+                self.assertIn('Native field: retained',result.text)
+                self.assertEqual(result.enrichment['extractor'],'native')
+            with patch.dict('os.environ',{'SHELF_FAST_INDEX':'1','SHELF_ENABLE_DOCLING':'1'}),patch('local_rag.extract._try_docling',return_value=Extracted(kind='pptx',text='explicit deep result')) as deep:
+                result=extract(path);self.assertEqual(result.text,'explicit deep result');deep.assert_called_once()
+                self.assertNotEqual(fast_revision,extraction_revision(path))
