@@ -316,3 +316,6 @@ PYTHONPATH=. .venv/bin/python -m unittest discover -s tests
   and prevented duplicate references from rejecting supported answers.
 - **VERIFIED for the two reproduced public document questions.** Both met answer and source
   checks, up from zero, using the existing local model. See `reports/general_question_pipeline.md`.
+- Full regression ran 286 tests, with 285 passing and one optional vision skip. Firefox passed
+  the independent OCR, source link, calculation and file-operation flows. The live qualitative
+  timing question still abstains and remains a model-review blocker.

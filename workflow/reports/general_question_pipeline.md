@@ -340,4 +340,21 @@ individual runs on the same machine. They do not establish a general latency tar
 
 Changed `investigation_tools.py`, `question_execution.py`, their regression tests and the
 Firefox verification script. This is a scoped improvement in passage coverage and
-validation, not acceptance of arbitrary inference or a larger claim about unseen files.
+validation. Unseen questions and broader inference still require separate evaluation.
+
+`python -m unittest tests.test_question_execution tests.test_launcher_environment -v`
+passed 30 focused checks during development. The retained full suite passed **285 of 286**
+with one optional vision skip in **101.727s** using the offline settings from the previous
+checkpoint. The two reproduced document inputs have the same SHA-256 in the before and
+retained runs. Aggregate timing and results are recorded in the ignored local verification
+directory. Working and staged diff checks passed.
+
+Firefox with `--with-ai --concise-facts --base-url http://127.0.0.1:11438` passed the
+independent UI flows for OCR, direct grounded answers, source links, calculations, history,
+and confirmed rename/undo on a temporary copy. The live qualitative timing answer still
+abstained despite selecting a passage containing both relevant conditions. A traced run
+showed the reviewer demanding an unrequested exact date and person. A prompt revision
+still failed the timing case and regressed one of the two public document questions, so it
+was reverted. The live qualitative browser acceptance and general semantic coverage remain
+open. The next dependency-ready work is an independently tested method for validating relative
+conditions and multipart coverage. The existing Ollama model and original files were preserved.
