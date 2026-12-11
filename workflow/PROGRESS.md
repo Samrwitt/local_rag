@@ -18,7 +18,7 @@ Only VERIFIED when acceptance tests pass. Evidence beside status. See `reports/T
 |-------|-------|
 | Current phase | **Retained core: generalized question execution verification** |
 | Current task | Source-aligned pipeline and runtime handoff implemented; general semantic reliability BLOCKED / not accepted |
-| Latest tests | Final **265 run, 264 passed, 1 optional vision skip** (63.582s) |
+| Latest tests | Final **275 run, 274 passed, 1 optional vision skip** (49.733s) |
 | Real-file checks | 279,878 files / 23,559 chunks; final general median/p95 **2.762/3.225s**; exact **76/97ms**; 167 real-copy indexing workload completed |
 | Remaining work | Real-document QA, completeness, semantic planning and trusted inference; see general-question report. Human UAT pending. |
 
@@ -262,3 +262,57 @@ PYTHONPATH=. .venv/bin/python -m unittest discover -s tests
 - Final shared-scope API repeat also passes **19/19**, 20 repetitions, zero model calls.
   Final full regression **265 run / one optional skip**, 63.582s. Diff/staged-diff, shipped
   JavaScript and launcher Bash checks pass. Overall general reasoning remains **not accepted**.
+
+## Concise grounded factual answers — user feedback correction
+- **VERIFIED for public/API/UI regression scope.** Removed legacy failed-verification passage
+  dumps and unrelated source chips; unverified values now get one short uncertainty statement.
+- Added general labelled numeric field/row extraction with correct per-column values, source
+  qualifiers, conflict checks, small permitted-scope inspection and native-read integration.
+  No exam-specific handlers or private example fixtures. Successful facts update source focus.
+- UI keeps one supporting link for a single-source fact, hides internal chunk labels, safely
+  renders emphasis and collapses old diagnostic messages without rewriting history.
+- Final user clarification: numeric facts now form natural sentences, with personal or neutral
+  wording and source labels retained internally. Focused fact/API checks **11 passed**, 1.637s;
+  actual Firefox repeated successfully with a natural-sentence assertion.
+- Final full regression: **275 run, 274 passed, one optional vision skip**, 49.733s. Actual Firefox
+  concise-fact/history/source-link/rename/undo workflow passed. Git/JavaScript checks passed.
+- Report: `reports/concise_grounded_answers.md`. Original-document human retry remains pending;
+  broader general-reasoning limitations are not relabeled as solved. No commits or new models.
+
+## Source field lookup follow-up
+
+- **VERIFIED for the three reported questions through the local API.** Confirmed the successful
+  score answer comes from the original PDF's table. Fixed split OCR fields, coordinated numeric
+  requests and passport identifier extraction from checked machine-readable text.
+- Replayed the three questions with the same 17 attachments in an isolated chat. Fresh original
+  extraction corroborated all three responses. The percentile is supported and the overall raw
+  score remains unverified. See `reports/concise_grounded_answers.md`.
+- Full offline regression ran 278 tests with 277 passing and one optional vision skip in 56.374s.
+
+## Graduation field and repeated statements
+
+- **VERIFIED through the local API.** The original prompt now returns its field of study in
+  one sentence with the graduation certificate. Fresh original PDF extraction corroborates it.
+  A GPA or application passage alone cannot answer this lookup.
+- Reviewed statements appear once even when several files support them. Source links remain
+  below the answer, and explicit comparisons retain in-text attribution. Focused checks passed
+  all 37 tests. The full suite ran 280 tests with 279 passing and one optional vision skip.
+  See `reports/concise_grounded_answers.md`.
+
+## General image text and unverified answers
+
+- **VERIFIED for scoped OCR, field lookup, transcription and clean failure presentation.**
+  Both local modes can read relevant images from their originals. Metadata-only caches and
+  inferred tags do not count as written evidence. A weak or incomplete reviewed answer gives
+  one verification sentence without unrelated excerpts.
+- Focused tests passed **65/65**. Full regression ran **283 tests**, with 282 passing and one
+  optional vision skip. Firefox passed the **13-step** workflow with an actual image read.
+  Further semantic and OCR generalization remains pending. See `reports/concise_grounded_answers.md`.
+
+## General document answer resumption
+
+- Reproduced two document answer failures after the prior audit was interrupted. Improved
+  passage boundaries and ranking, replaced model text copying with checked passage references,
+  and prevented duplicate references from rejecting supported answers.
+- **VERIFIED for the two reproduced public document questions.** Both met answer and source
+  checks, up from zero, using the existing local model. See `reports/general_question_pipeline.md`.

@@ -1,0 +1,8 @@
+{
+  "exit_code": 0,
+  "tests_run": 275,
+  "seconds": 49.733,
+  "skipped": 1,
+  "command": "python -m unittest discover -s tests -v",
+  "environment": "offline; fast index; Florence/PaddleOCR/Qwen reranker disabled"
+}

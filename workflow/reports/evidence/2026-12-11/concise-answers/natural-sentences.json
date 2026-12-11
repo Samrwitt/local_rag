@@ -1,0 +1,8 @@
+{
+  "exit_code": 0,
+  "tests_run": 11,
+  "seconds": 1.637,
+  "command": "python -m unittest tests.test_fact_answers -v",
+  "environment": "offline; fast index; Florence/PaddleOCR/Qwen reranker disabled",
+  "scope": "Final natural-sentence formatting, numeric/source contract and local API checks"
+}

@@ -240,3 +240,35 @@ Existing implementation audited 2026-12-09 against this package; see `PROGRESS.m
 - Launcher bootstrap executes in the parent shell so runtime-host exports survive. OLLAMA_MODELS
   defaults to Shelf's writable store, preserving explicit overrides. This fixes a reproduced
   execution-environment defect without terminating an existing user daemon or changing preferences.
+
+## Answer presentation and labelled numeric facts
+- Failed answer validation is not permission to display a per-file excerpt overview. Failure
+  responses carry no unrelated claims/source cards; legacy saved diagnostics remain available
+  only through a collapsed UI disclosure, preserving the stored history.
+- General numeric facts bind row values to their own headers and same-document qualifiers.
+  Ambiguous alignment/conflicting values decline; numeric vectors are not presented as a scalar.
+  A small explicit scope can be inspected before ranking loses the relevant source. Native-read
+  records use the same extractor, avoiding unnecessary model calls for explicit facts.
+- Render facts independently of evidence UI. Keep relevant file links and real page/cell anchors,
+  retain internal chunk/offset provenance as metadata, and HTML-escape before applying emphasis.
+  Conversation focus follows successful supported answers, not discarded retrieval candidates.
+- Numeric answers use natural sentences with appropriate personal/neutral phrasing. Presentation
+  may normalize heading capitalization and hyphens, while evidence retains exact original labels
+  and values. No unverified paraphrase or arithmetic is needed for these explicit fields.
+- Labelled numeric lookup accepts an adjacent value on a separate line and can return supported
+  measures with a plain missing-field statement. Bounded indexed lookup uses a total text budget
+  across the explicit scope. The passport reader validates check digits for the machine-readable
+  layout and cites only the identifier span. Its checked and labelled results must agree.
+- A field-of-study lookup binds the answer to an explicit awarded degree statement. Different
+  fields require clarification. Reviewed statements render once independently of how many
+  sources support them. Explicit comparisons retain attribution within the answer.
+- Use original file text as evidence. Generated search metadata and image tags can find
+  candidate files but do not stand in for text in those files. Interactive OCR can refresh
+  relevant images in either local answer mode, with a two-image limit and scope checks.
+- Bound statements to complete source passages and require an answer to the requested question
+  before showing reviewed prose. Keep failure reasons and indexing coverage out of the answer
+  body. Explicit image transcription preserves its text and source separately from factual QA.
+- The local reasoning pass selects allowlisted passage IDs. The backend constructs the statement
+  from the original quote and deduplicates valid references before assessing completeness.
+  Preserve soft-wrapped paragraphs and table notes with their source offsets. Bound prompt
+  size and preserve the original question when model planning supplies retrieval hints.

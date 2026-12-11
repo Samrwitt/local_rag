@@ -122,7 +122,7 @@ def run_rapid_ocr(path: Path) -> tuple[str, str | None]:
     return text, None
 
 
-def run_best_ocr(path: Path) -> tuple[str, str | None, str]:
+def run_best_ocr(path: Path, *, interactive: bool = False) -> tuple[str, str | None, str]:
     """Return (text, warning, backend).
 
     Prefer RapidOCR/Tesseract when SHELF_FAST_INDEX=1 or Paddle is disabled —
@@ -137,7 +137,7 @@ def run_best_ocr(path: Path) -> tuple[str, str | None, str]:
     paddle_err = "paddleocr skipped (fast index)" if fast else "paddleocr unavailable"
     rapid_err = "rapidocr unavailable"
 
-    if not fast and paddle_available():
+    if not interactive and not fast and paddle_available():
         text, err = run_paddle_ocr(path)
         if text:
             return text, None, "paddleocr"
@@ -151,7 +151,7 @@ def run_best_ocr(path: Path) -> tuple[str, str | None, str]:
 
     from local_rag.vision import run_ocr as run_tesseract
 
-    text, err = run_tesseract(path)
+    text, err = run_tesseract(path, seconds=14) if interactive else run_tesseract(path)
     if text:
         return text, None, "tesseract"
     return "", err or paddle_err or rapid_err, "none"

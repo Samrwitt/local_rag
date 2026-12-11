@@ -122,4 +122,7 @@ class EmbeddingFailureRetrievalTests(unittest.TestCase):
         self.assertIn('ZX-731',response.json()['answer'])
         self.assertEqual(response.json()['llm_skipped'],'indexed_content_extraction')
         self.assertTrue(missing.json()['abstained'])
-        self.assertIn("couldn't find",missing.json()['answer'])
+        self.assertIn('verify',missing.json()['answer'])
+        self.assertNotIn('ZX-731',missing.json()['answer'])
+        self.assertEqual(missing.json()['sources'],[])
+        self.assertLess(len(missing.json()['answer']),120)

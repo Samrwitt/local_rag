@@ -671,10 +671,10 @@ def _extract_image(path: Path, *, text_only: bool = False) -> Extracted:
     try:
         from local_rag.models.ocr_engine import run_best_ocr
 
-        text, ocr_warning, ocr_backend = run_best_ocr(ocr_path)
+        text, ocr_warning, ocr_backend = run_best_ocr(ocr_path, interactive=True) if text_only else run_best_ocr(ocr_path)
         raw_meta["ocr_backend"] = ocr_backend
         ocr_used = False
-        kept = _usable_ocr(text) if text else None
+        kept = _usable_ocr(text, min_words=1 if text_only else 3) if text else None
         if ocr_warning:
             warnings.append(ocr_warning)
         elif not kept:
@@ -1081,12 +1081,14 @@ def _tesseract(path: Path) -> tuple[str, str | None]:
     return run_ocr(path)
 
 
-def _usable_ocr(text: str) -> str | None:
+def _usable_ocr(text: str, *, min_words: int = 3) -> str | None:
     cleaned = re.sub(r"[^\S\n]+", " ", text or "")
     cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+    if min_words == 1 and re.fullmatch(r'[^\W_]{2,}(?:[ .,:/-]+[^\W_]+)*[.!?]?', cleaned):
+        return cleaned[:MAX_TEXT_CHARS]
     # Latin + Ethiopic letters so Amharic OCR can contribute to "about" answers.
     words = re.findall(r"[A-Za-z\u1200-\u137F]{3,}", cleaned)
-    if len(words) < 3:
+    if len(words) < min_words:
         return None
     letters = re.findall(r"[A-Za-z\u1200-\u137F]", cleaned)
     if not letters:

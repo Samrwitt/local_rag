@@ -6,14 +6,68 @@ Coverage describes inspected text, not certainty that an original was fully unde
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 from fastapi import HTTPException
 from local_rag import store
+from local_rag.chunking import indexed_body
 from local_rag.grounding import evidence_item
 from local_rag.path_access import authorized_local_path
 from local_rag.performance import timed
+
+
+_BLOCK_LINE = re.compile(r'^\s*(?:#{1,6}\s|[-*+]\s|\d+[.)]\s|\||>|```|~~~)')
+_SENTENCE_BREAK = re.compile(r'[.!?።]["”’)]*\s+(?=[A-Z\u1200-\u137f]|$)')
+
+
+def _passage_blocks(text, *, prose):
+    """Keep a text paragraph together across line wraps and retain row boundaries."""
+    start = None
+    offset = 0
+    for line in text.splitlines(keepends=True):
+        separate = not prose or not line.strip() or bool(_BLOCK_LINE.match(line))
+        if separate:
+            if start is not None:
+                yield start, text[start:offset]
+                start = None
+            if line.strip():
+                yield offset, line
+        elif start is None:
+            start = offset
+        offset += len(line)
+    if start is not None:
+        yield start, text[start:offset]
+
+
+def _passage_spans(block):
+    if len(block) <= 280 or _BLOCK_LINE.match(block):
+        yield 0, len(block)
+        return
+    start = 0
+    for boundary in _SENTENCE_BREAK.finditer(block):
+        yield start, boundary.end()
+        start = boundary.end()
+    if start < len(block):
+        yield start, len(block)
+
+
+def _table_notes(block):
+    """Expose full narrative table cells with their row topic as context."""
+    if not block.strip().startswith('|') or not block.strip().endswith('|') or '\\|' in block:
+        return
+    cells = list(re.finditer(r'(?<=\|)[^|]+(?=\|)', block))
+    if len(cells) < 2:
+        return
+    topic = cells[0][0].strip()
+    for cell in cells[1:]:
+        marker = re.match(r'\s*\*\*[^*]+\*\*;\s*', cell[0])
+        start = cell.start() + (marker.end() if marker else 0)
+        raw = block[start:cell.end()]
+        quote = raw.strip()
+        if len(re.findall(r'[^\W\d_]+', quote)) >= 5 and re.search(r'\w', topic):
+            yield start+len(raw)-len(raw.lstrip()), quote, topic
 
 
 class ReadRequest(BaseModel):
@@ -39,10 +93,12 @@ class ToolOutcome(BaseModel):
 
 class InvestigationTools:
     """Request-bound capabilities. No mutation tools are available here."""
-    def __init__(self,allowed_paths,initial_hits=(),*,max_files=8,max_chars=120000):
+    def __init__(self,allowed_paths,initial_hits=(),*,max_files=8,max_chars=120000,max_image_reads=2):
         self.allowed=None if allowed_paths is None else frozenset(allowed_paths)
         self.max_files=max_files;self.max_chars=max_chars
         self.sources={};self.trace=[];self.read_paths=set();self.cache={}
+        self.max_image_reads=max_image_reads
+        self.image_reads=set()
         initial={h.get('path'):h for h in initial_hits if h.get('path')}
         with store.connect() as conn:
             paths=list(self.allowed) if self.allowed is not None else list(initial)
@@ -69,7 +125,7 @@ class InvestigationTools:
             if self.allowed is not None:
                 scope=' AND c.path IN (SELECT value FROM json_each(?))';params.append(json.dumps(sorted(self.allowed)))
             params.append(request.limit*12)
-            rows=conn.execute("SELECT f.path,f.name,f.kind,f.status,f.source_uid FROM chunks_fts c JOIN files f ON f.path=c.path WHERE chunks_fts MATCH ? AND COALESCE(f.status,'active')!='missing'"+scope+' ORDER BY bm25(chunks_fts) LIMIT ?',params).fetchall()
+            rows=conn.execute("SELECT f.path,f.name,f.kind,f.status,f.source_uid,f.warning,f.mtime_ns FROM chunks_fts c JOIN files f ON f.path=c.path WHERE chunks_fts MATCH ? AND COALESCE(f.status,'active')!='missing'"+scope+' ORDER BY bm25(chunks_fts) LIMIT ?',params).fetchall()
             rows=list({row['path']:row for row in reversed(rows)}.values())[::-1][:request.limit]
         for row in rows:self._add(dict(row))
         self.trace.append({'tool':'search','matches':len(rows)})
@@ -89,7 +145,8 @@ class InvestigationTools:
         try:
             stat=Path(path).lstat();fingerprint=(stat.st_dev,stat.st_ino,stat.st_size,stat.st_mtime_ns)
         except OSError:
-            stat=None;fingerprint=None
+            return ToolOutcome(status='missing')
+        if Path(path).is_symlink():return ToolOutcome(status='denied')
         cache_key=(path,request.refresh,fingerprint)
         if cache_key in self.cache:return self.cache[cache_key]
         stale=bool(stat is not None and row.get('mtime_ns') is not None and stat.st_mtime_ns!=row['mtime_ns'])
@@ -102,7 +159,9 @@ class InvestigationTools:
             rows=conn.execute('SELECT c.ordinal,c.text FROM chunks c JOIN files f ON f.path=c.path WHERE c.path=? AND f.source_uid IS ? ORDER BY c.ordinal',(path,row.get('source_uid')))
             total=0
             for chunk in rows:
-                text=chunk['text'] or '';remaining=self.max_chars-total
+                text=indexed_body(chunk['text'] or '',row['name'],row['kind'],row.get('warning') or '')
+                if not text.strip():continue
+                remaining=self.max_chars-total
                 if remaining<=0:complete=False;break
                 records.append({**row,'text':text[:remaining],'ordinal':chunk['ordinal'],'text_origin':'indexed_chunk'})
                 total+=len(text)
@@ -119,6 +178,10 @@ class InvestigationTools:
                 parsers={'text':extract._extract_text,'pdf':extract._extract_pdf,'docx':extract._extract_docx,'pptx':extract._extract_pptx,'xlsx':extract._extract_xlsx,'image':lambda target:extract._extract_image(target,text_only=True)}
                 parser=parsers.get(row['kind'])
                 if parser is None:return ToolOutcome(status='unsupported')
+                if row['kind']=='image':
+                    if path in self.image_reads or len(self.image_reads)>=self.max_image_reads:
+                        return ToolOutcome(status='budget')
+                    self.image_reads.add(path)
                 before=target.stat()
                 result=parser(target);text=result.text or ''
                 after=target.stat()
@@ -128,7 +191,11 @@ class InvestigationTools:
                     current=conn.execute('SELECT source_uid FROM files WHERE path=?',(path,)).fetchone()
                 if current is None or current['source_uid']!=row.get('source_uid'):return ToolOutcome(status='missing')
                 warnings=['Extraction warning: '+str(w)[:180] for w in result.warnings if not str(w).startswith('no GPS;')]
-                if not text.strip():return ToolOutcome(status='unreadable',warnings=warnings)
+                if not text.strip():
+                    outcome=ToolOutcome(status='unreadable',warnings=warnings)
+                    self.cache[cache_key]=outcome
+                    self.trace.append({'tool':'read','source':request.source,'refresh':request.refresh,'status':outcome.status,'passages':0,'complete':False})
+                    return outcome
                 complete=len(text)<=self.max_chars and not warnings
                 records=[{**row,'text':text[:self.max_chars],'ordinal':None,'text_origin':'on_demand_native'}]
             except HTTPException:return ToolOutcome(status='denied')
@@ -139,16 +206,18 @@ class InvestigationTools:
         # Paragraph windows preserve related sentences (conditions, causes, negation).
         evidence=[]
         for record in records:
-            text=record['text'];offset=0
-            for paragraph in text.splitlines(keepends=True):
-                if paragraph.strip():
-                    # Bounded overlapping windows, never silently drop a long paragraph.
-                    for start in range(0,len(paragraph),650):
-                        raw=paragraph[start:start+900];quote=raw.strip()
-                        if quote:
-                            begin=offset+start+len(raw)-len(raw.lstrip())
-                            evidence.append(evidence_item(record,quote,start=begin,end=begin+len(quote)))
-                offset+=len(paragraph)
+            text=record['text']
+            for offset,paragraph in _passage_blocks(text,prose=record['kind'] in {'text','pdf','docx'}):
+                for start,end in _passage_spans(paragraph):
+                    raw=paragraph[start:end];quote=raw.strip()
+                    if quote:
+                        begin=offset+start+len(raw)-len(raw.lstrip())
+                        evidence.append(evidence_item(record,quote,start=begin,end=begin+len(quote)))
+                if record['kind'] in {'text','pdf','docx'}:
+                    for start,quote,topic in _table_notes(paragraph):
+                        begin=offset+start
+                        item=evidence_item(record,quote,start=begin,end=begin+len(quote))
+                        evidence.append({**item,'context':topic})
         outcome=ToolOutcome(status='ok' if evidence else 'empty',evidence=evidence,records=records,warnings=warnings,complete=complete)
         self.cache[cache_key]=outcome
         self.trace.append({'tool':'read','source':request.source,'refresh':request.refresh,'status':outcome.status,'passages':len(evidence),'complete':complete})

@@ -1214,6 +1214,8 @@
       }
       .chat-scroll { max-height: none; }
     }
+    .previous-search-details:not([open]) > :not(summary) { display: none; }
+    .previous-search-details > summary { cursor: pointer; color: var(--mute); margin-top: 8px; }
   </style>
 </head>
 <body>
@@ -1825,6 +1827,26 @@
       });
     }
 
+    function sourceLocationLabel(source) {
+      const anchors = source.anchors?.length ? source.anchors : [source.anchor || ""];
+      return anchors.filter(anchor => anchor && !/^(?:Parts?\s+\d|Text\s+\d)/i.test(anchor)).slice(0, 2).join(", ");
+    }
+
+    function evidenceOnlyFailure(text, meta = {}) {
+      return meta.grounding?.mode === "incomplete_evidence_overview" ||
+        String(text).startsWith("Source passages are available, but a complete answer could not be verified.");
+    }
+
+    function assistantBodyHtml(text, meta = {}) {
+      if (evidenceOnlyFailure(text, meta)) {
+        return `I couldn’t verify that result from the available text.<details class="previous-search-details"><summary>Show previous search details</summary><div>${escapeHtml(text)}</div>${sourceLineHtml(meta.sources || [])}</details>`;
+      }
+      const escaped = escapeHtml(text);
+      const body = meta.grounding?.mode === "image_transcription" ? escaped :
+        escaped.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
+      return body + sourceLineHtml(meta.sources || []);
+    }
+
     function sourceLineHtml(sources, visible = 3) {
       const list = (sources || []).filter(s => s && (s.path || s.name));
       if (!list.length) return "";
@@ -1834,7 +1856,7 @@
         if (!path) {
           return `<span class="chip">${escapeHtml(name)}</span>`;
         }
-        const anchor = s.anchors?.slice(0, 2).join(", ") || s.anchor || "";
+        const anchor = sourceLocationLabel(s);
         const label = anchor ? `${name} · ${anchor}` : name;
         return `<button type="button" class="chip-open" data-open-file="${escapeHtml(path)}" data-source-id="${escapeHtml(s.source_id || s.source_uid || "")}" title="Open ${escapeHtml(label)}">${escapeHtml(label)}</button>`;
       }).join("");
@@ -1932,8 +1954,8 @@
         const role = msg.role === "user" ? "user" : "assistant";
         const meta = msg.meta || {};
         const sources = meta.sources || [];
-        const extra = sourceLineHtml(sources);
-        return `<div class="bubble ${role}">${escapeHtml(msg.content || "")}${extra}</div>`;
+        const body = role === "assistant" ? assistantBodyHtml(msg.content || "", meta) : escapeHtml(msg.content || "") + sourceLineHtml(sources);
+        return `<div class="bubble ${role}">${body}</div>`;
       }).join("");
       bindOpenFileButtons(els.messages);
       bindSourceMoreButtons(els.messages);
@@ -2558,7 +2580,7 @@
         }
         const data = await res.json();
         ensureSession(data.chat_id || data.session_id);
-        const hits = data.sources || [];
+        const hits = evidenceOnlyFailure(data.answer || "", data) ? [] : (data.sources || []);
         const answerText = data.answer || (
           hits.length ? "Here are the best matches from your files." : "I couldn’t find a matching file."
         );
@@ -2600,7 +2622,7 @@
         }
         els.messages.insertAdjacentHTML(
           "beforeend",
-          `<div class="bubble assistant">${escapeHtml(answerText)}${sourceLineHtml(hits)}</div>`
+          `<div class="bubble assistant">${assistantBodyHtml(answerText, {sources: data.sources || [], grounding: data.grounding})}</div>`
         );
         bindOpenFileButtons(els.messages);
         bindSourceMoreButtons(els.messages);

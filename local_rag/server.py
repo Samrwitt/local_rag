@@ -1388,23 +1388,43 @@ def query(body: QueryRequest):
     if file_action_flow:
         from dataclasses import replace
         direct_plan=replace(direct_plan,intent='file_operation',needs_content=False,needs_llm=False,needs_vision=False,needs_language_id=False)
-    if direct_plan.needs_content and hits:
+    from local_rag.question_intent import INTENT_TRANSCRIPTION
+    transcribe_image=direct_plan.intent==INTENT_TRANSCRIPTION
+    if direct_plan.needs_content and not transcribe_image and not file_action_flow:
+        from local_rag.fact_answers import indexed_fact_answer
+        direct_grounding=indexed_fact_answer(question,query_scope)
+        if direct_grounding:
+            direct_answer=direct_grounding['answer']
+            result.update(answer=direct_answer,abstained=False)
+    if direct_plan.needs_content and hits and not direct_answer:
         from local_rag.content_inspect import _requested_source_hits
         selected_hits=_requested_source_hits(question,hits)
         if not selected_hits:
             result.update(answer='Choose the exact named source first; it was missing or ambiguous in these results.',abstained=True,needs_clarification=True)
         hits=selected_hits
-    if direct_plan.needs_content and hits:
+    if direct_plan.needs_content and hits and not direct_answer and not transcribe_image:
         from local_rag.content_inspect import extraction_grounded_answer, language_grounded_answer
+        from local_rag.chunking import indexed_body
         complete_hits = []
         with store.connect() as conn:
             for hit in hits:
-                chunks = conn.execute('SELECT ordinal,text FROM chunks WHERE path=? ORDER BY ordinal', (hit.get('path'),)).fetchall()
-                segments=[];offset=0
+                path=hit.get('path')
+                if not path:continue
+                file=conn.execute('SELECT name,kind,warning,mtime_ns,status FROM files WHERE path=?',(path,)).fetchone()
+                if file is None or file['status']=='missing':continue
+                try:
+                    original=Path(path)
+                    if original.resolve()!=original or not original.is_file():continue
+                    if file['mtime_ns'] is not None and original.stat().st_mtime_ns!=file['mtime_ns']:continue
+                except (OSError,RuntimeError):continue
+                chunks = conn.execute('SELECT ordinal,text FROM chunks WHERE path=? ORDER BY ordinal', (path,)).fetchall()
+                parts=[];segments=[];offset=0
                 for chunk in chunks:
-                    length=len(chunk['text'] or '')
+                    text=indexed_body(chunk['text'] or '',file['name'],file['kind'],file['warning'] or '')
+                    if not text.strip():continue
+                    parts.append(text);length=len(text)
                     segments.append({'ordinal':chunk['ordinal'],'start':offset,'end':offset+length});offset+=length+1
-                complete_hits.append({**hit,'text':'\n'.join(row['text'] or '' for row in chunks) or hit.get('text',''),
+                complete_hits.append({**hit,'text':'\n'.join(parts),
                                       'ordinal':None,'text_segments':segments,'text_origin':'joined_indexed_chunks'})
         if direct_plan.needs_language_id:
             direct_grounding = language_grounded_answer(complete_hits)
@@ -1452,7 +1472,7 @@ def query(body: QueryRequest):
                 objective_route=route_objective(question,hits,base_url=ollama_url,model=ollama_model)
             objective_elapsed=time.monotonic()-route_started
             if objective_route in {'content','analysis'}:polish=True
-    if mode == "ollama" and polish and not (ai.get("reachable") and ai.get("model_ready")):
+    if mode == "ollama" and polish and not transcribe_image and not (ai.get("reachable") and ai.get("model_ready")):
         if ai.get("phase") in {"idle", "needs_install", "error"}:
             if bundled_model_dir():
                 ensure_bundled_model_async(pull_if_missing=False)
@@ -1496,13 +1516,19 @@ def query(body: QueryRequest):
     if objective_route:
         payload['objective_route']=objective_route
         payload['llm_used']=True
-    if mode in {'local', 'verified'} and hits and not direct_answer and direct_plan.intent == 'information_extraction':
-        from local_rag.content_inspect import _question_field
-        requested_field = _question_field(result.get('resolved_question') or question)
-        if requested_field:
-            payload['answer'] = f"I couldn't find enough evidence to determine the requested {requested_field} from the indexed contents of these files."
-            payload['abstained'] = True
-            payload['answer_incomplete'] = True
+    from local_rag.question_execution import MISSING_ANSWER
+    from local_rag.extract import IMAGE_EXT
+    small_image_scope = bool(query_scope and len(query_scope) <= 8 and
+                             any(Path(path).suffix.casefold() in IMAGE_EXT for path in query_scope))
+    read_image_locally = transcribe_image or (mode in {'local','verified'} and
+                         (small_image_scope or any(hit.get('kind')=='image' for hit in hits)))
+    if (direct_plan.needs_content and read_image_locally
+            and not direct_answer and not payload['needs_access'] and not payload['needs_clarification']):
+        from local_rag.question_execution import execute_question
+        with interactive_session():
+            payload.update(execute_question(result.get('resolved_question') or question,hits,
+                allowed_paths=query_scope,base_url=ollama_url,model=ollama_model,seconds=35,allow_model=False))
+        payload.update(mode='local',intent=direct_plan.intent)
 
     # Content / extraction asks: inspect file contents even if retrieval already
     # returned a filename list (that list is evidence, not the final answer).
@@ -1510,6 +1536,7 @@ def query(body: QueryRequest):
     if (
         (polish or q_plan.needs_content)
         and not direct_answer
+        and not transcribe_image
         and mode not in {"local", "verified"}
         and not payload.get('needs_access')
         and not payload.get('needs_clarification')
@@ -1551,10 +1578,11 @@ def query(body: QueryRequest):
 
     if direct_grounding:
         payload.update(direct_grounding)
-    if q_plan.needs_content and payload.get('abstained') and not payload.get('grounding'):
+        payload['intent']=direct_plan.intent
+    if q_plan.needs_content and payload.get('abstained'):
         payload.update(claims=[],evidence=[],sources=[],grounding={'valid':True,'mode':'insufficient_evidence','inferred':False})
-    if q_plan.needs_content and hits and not payload.get('grounding') and not q_plan.needs_language_id:
-        payload.update(answer='I found file text, but could not establish an answer to this question. Enable local AI for further interpretation, or ask for a specific field.',
+    if q_plan.needs_content and not payload.get('grounding') and not payload.get('needs_access'):
+        payload.update(answer=MISSING_ANSWER,
                        claims=[],evidence=[],sources=[],abstained=True,answer_incomplete=True,llm_used=False,
                        failure={'reason':'interpretation_unavailable'},
                        grounding={'valid':True,'mode':'interpretation_unavailable','inferred':False})
@@ -1573,7 +1601,7 @@ def query(body: QueryRequest):
     coverage = _indexing_coverage()
     payload["indexing"] = coverage
     note = coverage.get("note")
-    if note:
+    if note and not q_plan.needs_content:
         answer = (payload.get("answer") or "").strip()
         # Never claim absence when the library is still being processed.
         if payload.get("abstained") or not hits:
@@ -1602,6 +1630,11 @@ def query(body: QueryRequest):
             answer = f"{answer}\n\n{note}" if answer else note
         payload["answer"] = answer
 
+    if not file_action_flow and not payload.get('abstained') and payload.get('claims') and any(source.get('path') for source in payload.get('sources',[])):
+        from local_rag import conversation
+        conversation.remember(conversation.get_or_create(chat_id or body.session_id or payload.get('session_id')),
+            intent=payload.get('intent'),category=None,entry_id=None,language=payload.get('language'),
+            question=question,answer_preview=payload.get('answer') or '',sources=payload['sources'])
     if chat_id:
         store.append_chat_message(
             chat_id,

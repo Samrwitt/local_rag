@@ -30,6 +30,7 @@ INTENT_COUNT = "counting"
 INTENT_CALC = "calculation"
 INTENT_REASONING = "reasoning"
 INTENT_VISUAL = "visual_understanding"
+INTENT_TRANSCRIPTION = "image_transcription"
 INTENT_METADATA = "metadata"
 INTENT_OVERVIEW = "overview"
 INTENT_GREETING = "greeting"
@@ -84,6 +85,12 @@ _VISUAL = re.compile(
     r"what\s+is\s+in\s+(the|this)\s+(photo|image|picture))\b",
     re.I,
 )
+_IMAGE_REF = r'(?:["\']?[^?\n]+\.(?:png|jpe?g|webp|tiff?|bmp|gif|hei[cf])["\']?|(?:this|that|the|my)\s+(?:image|photo|picture|screenshot|scan))'
+_TRANSCRIPTION = re.compile(
+    rf'^(?:please\s+)?(?:what\s+does\s+{_IMAGE_REF}\s+say|'
+    rf'(?:transcribe|read|extract|show(?:\s+me)?)\s+(?:all\s+)?(?:the\s+)?text\s+(?:in|from|on)\s+{_IMAGE_REF}|'
+    rf'(?:transcribe|read)\s+{_IMAGE_REF})\s*[?!.]*$', re.I,
+)
 _METADATA = re.compile(
     r"\b(when|what date|what year)\b.+\b(taken|created|modified|shot)\b|"
     r"\b(where|which (country|city))\b.+\b(taken|photo|gps)\b|"
@@ -112,6 +119,9 @@ _CONTENT_GENERIC = re.compile(
 
 def classify_question(question: str) -> QuestionPlan:
     q = (question or "").strip()
+    raw = re.sub(r'\s+\[referring to .*\]\s*$', '', q, flags=re.I)
+    if _TRANSCRIPTION.fullmatch(raw):
+        return QuestionPlan(INTENT_TRANSCRIPTION, True, False, True, False, False)
     from local_rag.preprocess import prepare_query
     prepared = prepare_query(q)
     if any(hint.startswith('spell_corrected:') for hint in prepared.intent_hints):

@@ -1,0 +1,20 @@
+{
+  "ok": true,
+  "steps": [
+    "chat and file registry loaded",
+    "legacy passage dump collapsed and answer formatting escaped",
+    "visible chat calculation with coverage",
+    "visible filtered calculation",
+    "filter-preserving conversational follow-up",
+    "real-document language answer and persistent source identity",
+    "concise labelled measures with one supporting source",
+    "missing fact gives short uncertainty without unrelated sources",
+    "preview and apply real-file rename",
+    "saved source click opens same file after rename and chat refresh",
+    "history, preview and confirm undo",
+    "library navigation"
+  ],
+  "ai": null,
+  "source_restored": true,
+  "rename_destination_absent": true
+}

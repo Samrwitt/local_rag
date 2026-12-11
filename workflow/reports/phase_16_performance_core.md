@@ -888,3 +888,8 @@ answer completeness fails; overall generated-answer UI acceptance is not passed.
 remains pending. Launcher environment handoff and shared query-scope/freshness/symlink guards
 are fixed. Arbitrary inferred factual prose is blocked because model self-validation accepted
 unsupported relationships. No new models/dependencies, commits or branch resets.
+
+Latest presentation follow-up: `concise_grounded_answers.md`. Legacy failed-validation excerpt
+dumps removed; general labelled numeric facts and one relevant source are displayed directly.
+Final regression **275 run, one optional skip**, 49.733s; actual concise-fact/source/undo browser
+workflow passed. This is not broader model reasoning or human-UAT acceptance.

@@ -17,7 +17,7 @@ from fastapi.responses import HTMLResponse
 
 
 def main():
-    parser=argparse.ArgumentParser();parser.add_argument('--with-ai',action='store_true');args=parser.parse_args()
+    parser=argparse.ArgumentParser();parser.add_argument('--with-ai',action='store_true');parser.add_argument('--concise-facts',action='store_true');parser.add_argument('--base-url',default='http://127.0.0.1:11436');args=parser.parse_args()
     with tempfile.TemporaryDirectory(prefix='shelf_desktop_') as folder:
         root=Path(folder)
         os.environ['SHELF_CONFIG_DIR']=str(root/'config')
@@ -31,7 +31,7 @@ def main():
         config.DEFAULT_CONFIG_PATH=root/'crawl.json'
         config.DEFAULT_CONFIG_PATH.write_text(json.dumps({'authorized_roots':[str(root)]}))
         permissions.save_permissions({'file_modify':True})
-        save_settings({'answer_mode':'ollama' if args.with_ai else 'local','ollama_base_url':'http://127.0.0.1:11436','onboarding_complete':True})
+        save_settings({'answer_mode':'ollama' if args.with_ai else 'local','ollama_base_url':args.base_url,'onboarding_complete':True})
         chat=store.create_chat(title='Desktop verification')
         paths=[]
         source=root/'notes.md'
@@ -40,6 +40,8 @@ def main():
             path=root/f'scores{i}.csv';path.write_text(f'Student,Score\nLearner {i},{70+i*5}\n')
             paths.append(path)
         paths.append(source)
+        if args.concise_facts:
+            fact=root/'vega.txt';fact.write_text('Vega results\nChecks Observed Normalized Percentile\nOverall Vega Result 42.00 61.25 88%');paths.append(fact)
         if args.with_ai:
             prose=root/'development.txt'
             prose.write_text('Aster uses a temporary access badge. The badge stops working when the assignment ends. A supervisor can revoke it earlier if the badge is lost.')
@@ -50,7 +52,18 @@ def main():
             with store.connect() as conn:
                 conn.execute('INSERT INTO chunks(path,ordinal,text,kind) VALUES (?,0,?,?)',(str(path),path.read_text(),'text'))
                 conn.commit()
+        if args.concise_facts:
+            from PIL import Image, ImageDraw, ImageFont
+            image_path=root/'equipment-label.png'
+            image=Image.new('RGB',(980,230),'white')
+            ImageDraw.Draw(image).text((40,68),'Inspection interval: 24',fill='black',font=ImageFont.truetype('DejaVuSans.ttf',62))
+            image.save(image_path)
+            store.register_stub({'path':str(image_path),'name':image_path.name,'kind':'image','status':'active'})
+            paths.append(image_path)
         store.attach_paths(chat['id'],[str(p) for p in paths])
+        if args.concise_facts:
+            with store.connect() as conn:source_uid=conn.execute('SELECT source_uid FROM files WHERE path=?',(str(fact),)).fetchone()[0]
+            store.append_chat_message(chat['id'],'assistant','Source passages are available, but a complete answer could not be verified.\nLEGACY_MATCHED_FRAGMENT',meta={'grounding':{'mode':'incomplete_evidence_overview'},'sources':[{'path':str(fact),'name':fact.name,'source_id':source_uid,'anchors':['Part 2']}]})
         server.app.router.routes=[r for r in server.app.router.routes if getattr(r,'path','') not in {'/api/ai/setup','/api/ai/status'}]
         @server.app.api_route('/api/ai/setup',methods=['POST'])
         @server.app.api_route('/api/ai/status',methods=['GET'])
@@ -77,6 +90,7 @@ async function until(fn){const start=Date.now();while(!fn()){if(Date.now()-start
  const d=frame.contentDocument;
  await until(()=>frame.contentWindow.eval('typeof state !== "undefined" && state.indexedCount === FILECOUNT'));
  steps.push('chat and file registry loaded');
+ LEGACYDISPLAYCHECK
  await until(()=>!d.querySelector('#ask-btn').disabled);
  d.querySelector('#question').value='average score across all files';
  d.querySelector('#search-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
@@ -101,6 +115,7 @@ async function until(fn){const start=Date.now();while(!fn()){if(Date.now()-start
  const sourceId=sourceChip.dataset.sourceId;
  steps.push('real-document language answer and persistent source identity');
  AIQUESTION
+ FACTQUESTION
  await until(()=>!d.querySelector('#pending-reply'));
  d.querySelector('#question').value='rename "SOURCE" to "renamed.md"';
  d.querySelector('#search-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
@@ -128,7 +143,41 @@ async function until(fn){const start=Date.now();while(!fn()){if(Date.now()-start
  steps.push('library navigation');
  await fetch('/verification-result',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ok:aiCheck?Object.values(aiCheck).every(Boolean):true,steps,ai:aiCheck})});
 }catch(e){await fetch('/verification-result',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ok:false,steps,error:String(e),page:frame.contentDocument?.querySelector('#messages')?.textContent,screen:frame.contentDocument?.querySelector('#answer')?.textContent})});}})();
-'''.replace('CHAT',json.dumps(chat['id'])).replace('SOURCE',str(source)).replace('FILECOUNT',str(len(paths))).replace('AIQUESTION',r"""
+'''.replace('CHAT',json.dumps(chat['id'])).replace('SOURCE',str(source)).replace('FILECOUNT',str(len(paths))).replace('LEGACYDISPLAYCHECK',r"""
+ await until(()=>d.querySelector('.previous-search-details'));
+ const older=d.querySelector('.previous-search-details');
+ if(!older||older.open||older.querySelector('div').getClientRects().length)throw new Error('Legacy search details visible by default');
+ const untrusted=d.createElement('div');untrusted.innerHTML=frame.contentWindow.assistantBodyHtml('**<img src=x onerror=alert(1)>**',{sources:[]});
+ if(untrusted.querySelector('img')||!untrusted.querySelector('strong'))throw new Error('Unsafe answer formatting');
+ steps.push('legacy passage dump collapsed and answer formatting escaped');
+""" if args.concise_facts else '').replace('FACTQUESTION',r"""
+ await until(()=>!d.querySelector('#pending-reply'));
+ const factFetch=frame.contentWindow.fetch.bind(frame.contentWindow);let factResponse=null;
+ frame.contentWindow.fetch=async(...args)=>{const response=await factFetch(...args);if(String(args[0]).includes('/api/query'))factResponse=await response.clone().json();return response;};
+ d.querySelector('#question').value='What is my Vega result?';
+ d.querySelector('#search-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
+ const lastAnswer=()=>[...d.querySelectorAll('#messages .bubble.assistant')].at(-1);
+ await until(()=>!d.querySelector('#pending-reply')&&lastAnswer()?.textContent.includes('61.25'));
+ const answer=lastAnswer();
+ if(!answer.textContent.includes('42.00')||!answer.textContent.includes('88%')||!answer.textContent.toLowerCase().includes('normalized'))throw new Error('Unlabelled or missing measures');
+ if(!answer.textContent.startsWith('Your observed value is'))throw new Error('Answer is not a natural sentence');
+ if(answer.querySelectorAll('[data-open-file]').length!==1||answer.innerText.includes('Part ')||!answer.querySelector('strong'))throw new Error('Cluttered or unformatted fact answer');
+ steps.push('concise labelled measures with one supporting source');
+ factResponse=null;
+ d.querySelector('#question').value='What is the percentile in level 9?';
+ d.querySelector('#search-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
+ await until(()=>!d.querySelector('#pending-reply')&&factResponse!==null);
+ if(!factResponse.abstained||lastAnswer().querySelector('[data-open-file]')||lastAnswer().textContent.includes('Stated in')||lastAnswer().textContent.length>200)throw new Error('Failed answer dumps sources or technical text');
+ steps.push('missing fact gives short uncertainty without unrelated sources');
+ factResponse=null;
+ d.querySelector('#question').value='What is the inspection interval in equipment-label.png?';
+ d.querySelector('#search-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
+ await until(()=>!d.querySelector('#pending-reply')&&factResponse!==null);
+ frame.contentWindow.fetch=factFetch;
+ if(factResponse.abstained||factResponse.llm_used||!lastAnswer().textContent.startsWith('The inspection interval is 24.'))throw new Error('Image text did not become a plain answer');
+ if(factResponse.evidence?.[0]?.locator?.offset_scope!=='on_demand_native'||lastAnswer().querySelectorAll('[data-open-file]').length!==1)throw new Error('Image answer lost its original source');
+ steps.push('image text read from original pixels and shown as one grounded sentence');
+""" if args.concise_facts else '').replace('AIQUESTION',r"""
  await until(()=>!d.querySelector('#pending-reply'));
  const actualFetch=frame.contentWindow.fetch.bind(frame.contentWindow);let groundedResponse=null;
  frame.contentWindow.fetch=async(...args)=>{const response=await actualFetch(...args);if(String(args[0]).includes('/api/query'))groundedResponse=await response.clone().json();return response;};
@@ -153,7 +202,7 @@ async function until(fn){const start=Date.now();while(!fn()){if(Date.now()-start
         (profile/'user.js').write_text('user_pref("browser.shell.checkDefaultBrowser",false);\nuser_pref("datareporting.healthreport.uploadEnabled",false);\nuser_pref("toolkit.telemetry.enabled",false);\n')
         browser=subprocess.Popen(['firefox','--headless','--no-remote','--profile',str(profile),f'http://127.0.0.1:{port}/verification'],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
         try:
-            for _ in range(3 if args.with_ai else 1):
+            for _ in range(3 if args.with_ai or args.concise_facts else 1):
                 if done.wait(60):break
             observed['source_restored']=source.exists()
             observed['rename_destination_absent']=not (root/'renamed.md').exists()

@@ -95,6 +95,8 @@ def render_selection(selection, evidence, *, required_sources=None):
              'evidence_ids':[item['evidence_id']],'source_ids':[item['source_id']]} for item in chosen]
     cards=source_cards(chosen)
     answer='\n\n'.join(item['quote'] for item in chosen) if chosen else "I couldn’t verify an answer from the available text."
+    if required_sources and len(cards)>1:
+        answer='\n\n'.join(card['name']+': '+' '.join(dict.fromkeys(item['quote'] for item in chosen if item['source_id']==card['source_id'])) for card in cards)
     return {'answer':answer,'claims':claims,'evidence':chosen,'sources':cards,'abstained':not bool(chosen),
             'grounding':{'valid':True,'mode':'validated_evidence_selection','inferred':False,
                          'scope':'supplied passages','semantic_completeness_verified':False}}

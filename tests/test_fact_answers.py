@@ -14,7 +14,7 @@ class FactAnswerTests(unittest.TestCase):
     def test_row_request_labels_every_measure_and_attaches_only_support(self):
         unrelated={'path':'/public/other.txt','name':'other.txt','text':'Another report\nGrade Report'}
         result=numeric_fact_answer('What is my Vega result?',[unrelated,self.hit])
-        self.assertEqual(result['answer'],'Overall Vega Result: **42.00** (Observed), **61.25** (Normalized), **88%** (Percentile).')
+        self.assertEqual(result['answer'],'Your observed value is **42.00**, your normalized value is **61.25**, and your percentile is **88%**.')
         self.assertEqual([s['path'] for s in result['sources']],[self.hit['path']])
         self.assertEqual(result['claims'][0]['values'][1],{'label':'Normalized','value':'61.25'})
         self.assertIn('Checks Observed Normalized Percentile',result['evidence'][0]['quote'])
@@ -23,15 +23,48 @@ class FactAnswerTests(unittest.TestCase):
     def test_requested_column_and_document_context_do_not_borrow_values(self):
         correct={'path':'/public/level4.txt','name':'level4.txt','text':'Level 4 report\nMeasure: 72\nPercentile: 91%'}
         result=numeric_fact_answer('What is the percentile I got in level 4?',[self.hit,correct])
-        self.assertEqual(result['answer'],'Percentile: **91%**.')
+        self.assertEqual(result['answer'],'Your percentile is **91%**.')
         self.assertEqual(result['sources'][0]['path'],correct['path'])
         self.assertIsNone(numeric_fact_answer('What is the percentile I got in level 4?',[self.hit]))
+
+    def test_numbered_subject_and_split_scan_fields_return_supported_parts(self):
+        scan={'path':'/public/scan.jpg','name':'scan.jpg',
+              'text':'Calibration certificate for Level 4\nAverage mark\n82%\nPercentile\n91.4'}
+        result=extraction_grounded_answer('What is my level 4 percentile and raw score?',[self.hit,scan])
+        self.assertEqual(result['answer'],'Your percentile is **91.4**. I couldn’t verify the raw score.')
+        self.assertTrue(result['answer_incomplete'])
+        self.assertEqual(result['evidence'][0]['quote'],'Percentile\n91.4')
+        self.assertEqual([source['path'] for source in result['sources']],[scan['path']])
+        self.assertIsNone(extraction_grounded_answer('What is my level 5 percentile and raw score?',[scan]))
+        scan['text']+='\nRaw score\n76'
+        result=extraction_grounded_answer('What is my raw score and percentile in level 4?',[scan])
+        self.assertEqual(result['answer'],'Your raw score is **76** and your percentile is **91.4**.')
+        self.assertFalse(result['answer_incomplete'])
+
+    def test_passport_zone_requires_valid_checks_and_cites_only_number(self):
+        # Synthetic document with fictitious details and internally consistent check digits.
+        top='P<UTOSAMPLE<<TEST'.ljust(44,'<')
+        bottom='L898902C36UTO7408122F1204159ZE184226B<<<<<10'
+        hit={'path':'/public/synthetic.jpg','name':'synthetic.jpg','text':f'PASSPORT\n{top}\n{bottom}'}
+        result=extraction_grounded_answer('What is my passport number?',[hit])
+        self.assertEqual(result['answer'],'Your passport number is **L898902C3**.')
+        self.assertEqual(result['evidence'][0]['quote'],'L898902C3')
+        corrupt={**hit,'text':hit['text'].replace('L898902C3','L898902C4')}
+        self.assertIsNone(extraction_grounded_answer('What is my passport number?',[corrupt]))
+        conflict={**hit,'path':'/public/other.jpg','text':'Passport Number: XX0001234'}
+        self.assertIsNone(extraction_grounded_answer('What is my passport number?',[hit,conflict]))
 
     def test_other_domain_pipe_headers_and_numeric_row_labels(self):
         hit={'path':'/public/pump.txt','name':'pump.txt','text':'| Unit | Raw value | Adjusted value |\n| Pump 8 | 13.2 | 12.7 |'}
         result=numeric_fact_answer('What is the adjusted value for Pump 8?',[hit])
-        self.assertEqual(result['answer'],'Adjusted value: **12.7**.')
+        self.assertEqual(result['answer'],'The adjusted value is **12.7**.')
         self.assertNotIn('13.2',result['answer'])
+
+    def test_sentence_preserves_acronyms_units_and_numeric_strings(self):
+        hit={'path':'/public/sensor.txt','name':'sensor.txt','text':'| Test | Raw-Score | T-Score | Speed |\n| Sensor check | 17.00 | 25.40 | 82 |'}
+        result=numeric_fact_answer('What is my sensor check?',[hit])
+        self.assertEqual(result['answer'],'Your raw score is **17.00**, your T-score is **25.40**, and your speed is **82**.')
+        self.assertEqual(result['claims'][0]['values'][1],{'label':'T-Score','value':'25.40'})
 
     def test_conflicting_values_and_ambiguous_headers_are_not_guessed(self):
         other={**self.hit,'path':'/public/new.txt','text':self.hit['text'].replace('88%','81%')}
@@ -65,9 +98,6 @@ class FactAnswerTests(unittest.TestCase):
         self.assertEqual(result['answer'],'The device needs two approvals.')
         self.assertEqual(len(result['sources']),1)
 
-
-if __name__=='__main__':unittest.main()
-
 class FactAnswerApiTests(unittest.TestCase):
     def test_api_answers_labelled_result_without_model_or_irrelevant_sources(self):
         import asyncio,tempfile
@@ -95,7 +125,7 @@ class FactAnswerApiTests(unittest.TestCase):
             self.assertEqual(first.status_code,200);self.assertEqual(second.status_code,200)
             self.assertIn('91%',first.json()['answer']);self.assertNotIn('88%',first.json()['answer'])
             response=second.json()
-            self.assertIn('61.25',response['answer']);self.assertIn('Normalized',response['answer'])
+            self.assertIn('61.25',response['answer']);self.assertIn('normalized',response['answer'])
             self.assertEqual([s['name'] for s in response['sources']],['vega.txt'])
             self.assertFalse(response['llm_used']);self.assertNotIn('Stated in',response['answer'])
             vector_index.invalidate()
@@ -114,3 +144,6 @@ class FactAnswerApiTests(unittest.TestCase):
             self.assertIn('61.25',result['answer']);self.assertFalse(result['llm_used'])
             self.assertEqual(result['sources'][0]['path'],str(path))
             self.assertEqual(result['evidence'][0]['locator']['offset_scope'],'on_demand_native')
+
+
+if __name__=='__main__':unittest.main()

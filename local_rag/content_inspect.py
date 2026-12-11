@@ -284,7 +284,8 @@ def language_direct_answer(hits: list[dict]) -> str | None:
 
 
 _FIELD_FROM_WHAT_IS = re.compile(
-    r"^\s*what\s+is\s+(?:my|the|his|her|their|this|that)\s+(.+?)\s*\??\s*$",
+    r"^\s*(?:what(?:\s+is|['’]s)|(?:can|could)\s+you\s+tell\s+me|tell\s+me)\s+"
+    r"(?:my|the|his|her|their|this|that)\s+(.+?)\s*\??\s*$",
     re.I,
 )
 _FIELD_NAMED = re.compile(
@@ -335,7 +336,7 @@ _MONTHS = {
 }
 # Strip doc context: "… in the passport", typos like "inn".
 _DOC_CONTEXT = re.compile(
-    r"\s+\b(?:in|inn|on|from|of|for)\s+(?:the\s+|my\s+|this\s+|that\s+)?"
+    r"\s+(?:(?:shown|printed|written|listed)\s+)?\b(?:in|inn|on|from|of|for)\s+(?:the\s+|my\s+|this\s+|that\s+)?"
     r"(?:passport|document|file|letter|photo|image|pdf|scan)\b.*$",
     re.I,
 )
@@ -361,7 +362,7 @@ def _normalize_field(field: str) -> str:
 def _requested_source_hits(question,hits):
     context=question.strip().rstrip('?.!')
     mentioned=[hit for hit in hits if hit.get('name') and re.search(r'(?<![\w.-])'+re.escape(hit['name'])+r'(?![\w.-])',context,re.I)]
-    named=re.findall(r"""[^\s"']+\.(?:pdf|docx|pptx|xlsx|xlsm|csv|txt|md|png|jpe?g|tiff?|webp)\b""",context,re.I)
+    named=re.findall(r"""[^\s"']+\.(?:pdf|docx|pptx|xlsx|xlsm|csv|txt|md|png|jpe?g|tiff?|webp|bmp|gif|hei[cf])\b""",context,re.I)
     if named and any(not any(hit['name'].casefold().endswith(Path(name).name.casefold()) for hit in mentioned) for name in named):return []
     if mentioned:
         paths=[hit for hit in mentioned if hit.get('path') and hit['path'] in context]
@@ -375,7 +376,8 @@ def _requested_source_hits(question,hits):
 
 def _question_field(question: str) -> str | None:
     q = (question or "").strip()
-    q=re.sub(r'''\s+(?:in|from|on)\s+(?:["'][^"']+\.[A-Za-z]{2,8}["']|[^\s?]+\.[A-Za-z]{2,8})[?!.]?\s*$''','',q,flags=re.I)
+    q = re.sub(r'\s+\[referring to .*\]\s*$', '', q, flags=re.I)
+    q=re.sub(r'''\s+(?:(?:shown|printed|written|listed)\s+)?(?:in|from|on)\s+(?:["'][^"']+\.[A-Za-z]{2,8}["']|[^\s?]+\.[A-Za-z]{2,8})[?!.]?\s*$''','',q,flags=re.I)
     from local_rag.preprocess import prepare_query
     prepared = prepare_query(q)
     if any(hint.startswith('spell_corrected:') for hint in prepared.intent_hints):
@@ -390,7 +392,8 @@ def _question_field(question: str) -> str | None:
     m = _FIELD_FROM_WHAT_IS.search(q)
     if m:
         return _normalize_field(m.group(1)) or None
-    m = _FIELD_NAMED.search(q)
+    from local_rag.question_intent import INTENT_EXTRACTION, classify_question
+    m = _FIELD_NAMED.search(q) if classify_question(q).intent == INTENT_EXTRACTION else None
     if m:
         return _normalize_field(m.group(1)) or None
     return None
@@ -696,18 +699,86 @@ def hits_have_usable_text(hits: list[dict], *, min_chars: int = 80) -> bool:
     return any(len((h.get("text") or "").strip()) >= min_chars for h in hits or [])
 
 
+_PASSPORT_ROWS = re.compile(
+    r'^[ \t]*P[A-Z<][A-Z]{3}[A-Z<]{39}[ \t]*\r?\n'
+    r'[ \t]*(?P<row>[A-Z0-9<]{44})[ \t]*$', re.M
+)
+_PASSPORT_NUMBER_FIELD = re.compile(r'passport\s+(?:number|no\.?|#)', re.I)
+
+
+def _valid_check_digit(text: str, digit: str) -> bool:
+    if not digit.isdigit():
+        return False
+    alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+    weights = (7, 3, 1)
+    return sum((0 if char == '<' else alphabet.index(char)) * weights[index % 3]
+               for index, char in enumerate(text)) % 10 == int(digit)
+
+
+def _passport_number_answer(question: str, hits: list[dict]) -> dict | None:
+    """Read a two-line passport zone only when its check digits agree."""
+    from local_rag.grounding import evidence_item, identity, source_cards
+
+    field = _question_field(question) or ''
+    if not _PASSPORT_NUMBER_FIELD.fullmatch(field):
+        return None
+    matches = {}
+    for hit in _requested_source_hits(question, hits):
+        text = hit.get('text') or ''
+        for match in _PASSPORT_ROWS.finditer(text):
+            row = match['row']
+            number = row[:9].rstrip('<')
+            if not re.fullmatch(r'[A-Z0-9]{3,9}', number) or not any(c.isdigit() for c in number):
+                continue
+            if not re.fullmatch(r'[A-Z]{3}[0-9]{7}[MF<][0-9]{7}', row[10:28]):
+                continue
+            composite = row[:10] + row[13:20] + row[21:43]
+            if not all(_valid_check_digit(data, digit) for data, digit in (
+                (row[:9], row[9]), (row[13:19], row[19]), (row[21:27], row[27]), (composite, row[43]),
+            )):
+                continue
+            # Keep only the answering field in the evidence sent to the chat.
+            start = match.start('row')
+            proof = evidence_item(hit, number, start=start, end=start + len(number))
+            matches[number] = (proof, 'checked_passport_zone')
+        # An explicit number that disagrees with the checked zone is ambiguous.
+        for pattern in _label_patterns(field, kind='id'):
+            for match in pattern.finditer(text):
+                value = match[1]
+                if re.fullmatch(r'[A-Z0-9]{3,12}', value, re.I) and any(c.isdigit() for c in value):
+                    proof = evidence_item(hit, match[0], start=match.start(), end=match.end())
+                    matches.setdefault(value, (proof, 'label_extraction'))
+    if len(matches) != 1:
+        return None
+    number, (proof, method) = next(iter(matches.items()))
+    lead = 'Your' if re.search(r'\bmy\b', question, re.I) else 'The'
+    answer = f'{lead} passport number is **{number}**.'
+    claim = {'claim_id': identity(['passport_number', proof['evidence_id']]), 'kind': 'extracted',
+             'method': method, 'field': 'passport number', 'value': number,
+             'text': answer, 'evidence_ids': [proof['evidence_id']], 'source_ids': [proof['source_id']]}
+    return {'answer': answer, 'claims': [claim], 'evidence': [proof], 'sources': source_cards([proof]),
+            'abstained': False, 'grounding': {'valid': True, 'mode': 'deterministic_label_extraction', 'inferred': False}}
+
+
 @timed('content_inspection')
 def extraction_grounded_answer(question: str, hits: list[dict]) -> dict | None:
     """Bind deterministic label extraction to the actual window that reproduces it."""
     from local_rag.grounding import evidence_item, source_cards, identity
     from local_rag.fact_answers import numeric_fact_answer
+    from local_rag.credential_answers import is_major_question, major_answer
+    if is_major_question(question):
+        return major_answer(question, hits)
+    field = _question_field(question)
+    if field and _PASSPORT_NUMBER_FIELD.fullmatch(field):
+        return _passport_number_answer(question, hits)
     numeric=numeric_fact_answer(question,hits)
     if numeric:return numeric
-    field=_question_field(question)
     if not field:return None
+    matches = {}
     for hit in _requested_source_hits(question,hits):
         answer=extraction_direct_answer(question,[hit])
         if not answer:continue
+        answer=answer.partition('\n\nSource: ')[0]
         text=hit.get('text') or ''
         value=_value_near_label(re.sub(r'^\[Detected document language:[^\]]+\]\s*','',text),field)
         candidates=[]
@@ -726,9 +797,49 @@ def extraction_grounded_answer(question: str, hits: list[dict]) -> dict | None:
             claim={'claim_id':identity(['extraction',item['evidence_id'],field,value]),'kind':'extracted',
                    'field':field,'value':value,'text':answer,'method':'label_extraction',
                    'evidence_ids':[item['evidence_id']],'source_ids':[item['source_id']]}
-            return {'answer':answer,'claims':[claim],'evidence':[item],'sources':source_cards([item]),
-                    'grounding':{'valid':True,'mode':'deterministic_label_extraction','inferred':False},'abstained':False}
-    return None
+            matches.setdefault(value, {'answer':answer,'claims':[claim],'evidence':[item],'sources':source_cards([item]),
+                    'grounding':{'valid':True,'mode':'deterministic_label_extraction','inferred':False},'abstained':False})
+            break
+    return next(iter(matches.values())) if len(matches)==1 else None
+
+
+def image_transcription_answer(records: list[dict], *, max_chars: int = 1200) -> dict | None:
+    """Return the actual image text when transcription is the requested task."""
+    from local_rag.grounding import evidence_item, identity, source_cards
+
+    images = [record for record in records if record.get('kind') == 'image' and record.get('text', '').strip()]
+    if len({record['path'] for record in images}) != 1:
+        return None
+    evidence = []
+    seen = set()
+    remaining = max_chars
+    incomplete = False
+    for record in images:
+        text = record['text'].strip()
+        if text in seen:
+            continue
+        seen.add(text)
+        if len(text) > remaining:
+            incomplete = True
+            text = text[:remaining].rsplit(None, 1)[0] if remaining > 0 else ''
+        if not text:
+            break
+        offset = len(record['text']) - len(record['text'].lstrip())
+        evidence.append(evidence_item(record, text, start=offset, end=offset + len(text)))
+        remaining -= len(text)
+        if incomplete:
+            break
+    if not evidence:
+        return None
+    answer = '\n\n'.join(item['quote'] for item in evidence)
+    if incomplete:
+        answer += '\n\nThere’s more text in the image.'
+    claims = [{'claim_id': identity(['image_text', item['evidence_id']]), 'kind': 'directly_stated',
+               'text': item['quote'], 'evidence_ids': [item['evidence_id']],
+               'source_ids': [item['source_id']]} for item in evidence]
+    return {'answer': answer, 'claims': claims, 'evidence': evidence, 'sources': source_cards(evidence),
+            'abstained': False, 'answer_incomplete': incomplete,
+            'grounding': {'valid': True, 'mode': 'image_transcription', 'inferred': False}}
 
 
 @timed('content_inspection')

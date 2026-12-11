@@ -17,6 +17,18 @@ def normalize(text: str) -> str:
     return text.strip()
 
 
+def indexed_body(text: str, name: str, kind: str, warning: str = '') -> str:
+    """Exclude search metadata and inferred image annotations from file text."""
+    if text.startswith((f'File: {name}\nType: {kind}\n', 'Interpreted metadata\n')):
+        return ''
+    if kind != 'image':
+        return text
+    for line in re.finditer(r'^(?:Visual scene tags \(inferred, not verified\):|Caption:)', text, re.M):
+        if not line[0].startswith('Caption:') or 'caption added (inferred)' in warning:
+            return text[:line.start()].rstrip()
+    return text
+
+
 def _word_start(text: str, index: int) -> int:
     if index <= 0 or index >= len(text):
         return index

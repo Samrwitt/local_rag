@@ -294,3 +294,50 @@ the reconstructed input SHA matches the recorded run (`real-documents-frozen-inp
 This preserves reproducibility after the workflow documents themselves were updated.
 Final `git diff --check`, staged diff check, shipped inline JS syntax and launcher Bash syntax
 all pass. Main/legacy branches, uncommitted user work and local model assets are preserved.
+
+## Follow-up: concise factual response correction
+
+User feedback exposed the still-active legacy evidence-overview fallback. See
+`concise_grounded_answers.md`: failed answers no longer dump passages, structured numeric facts
+are directly extracted with their own column labels/source, and the UI keeps diagnostics behind
+an optional disclosure. Full regression **275 run / one optional skip**; actual concise-fact
+Firefox workflow passed. This fixes presentation and a bounded direct-fact category, while the
+broader semantic/reasoning blockers documented above remain open. Human retry on the original
+personal reports is pending.
+
+## Resumption after the interrupted audit
+
+The prior agent completed a read-only audit and stopped with an HTTP 429 from its own
+service. The project’s existing model and settings were used to reproduce the open
+document-answer issue in an isolated local runtime. On the same two public repository
+documents, the previous pipeline answered neither question. It examined only 6 of 30
+and 5 of 33 evidence windows, respectively. One paragraph was split across hard wraps.
+The model also had to reproduce passage text verbatim, and a duplicate reference from
+the review discarded an otherwise supported answer.
+
+The qualitative path now selects IDs for original passages and assembles the quoted
+answer in the backend. Soft-wrapped prose stays together, longer paragraphs separate at
+sentence breaks, and Markdown rows keep their boundaries. Narrative table cells can
+participate with their row topic and exact source span. The ranker considers related word
+forms, phrases and rarity, and can use bounded aspect hints on recovery. The reviewer
+still checks whether the selected evidence covers the actual question. Repeated references
+count once. Unknown ones remain invalid. A cautious topical filter removes some common-word
+matches before review. The answer keeps supporting links, and unverified questions use the
+existing brief fallback. The read-only scope and original provenance checks still apply.
+
+The first wider-selection attempt still missed both document questions. Accepting duplicate
+references and revising selection improved recall, but a review also admitted unrelated
+testing instructions. The topical filter removed those extras. Replacing an entire table row
+with a shorter note led the reviewer to reject it, so the retained version keeps the
+reviewed row and presents its cells without the raw table delimiters.
+
+Using `scripts/evaluate_general_questions.py --real-documents --split all` on the same
+inputs and existing Qwen3.5 model, the retained run met **2/2** source and answer checks,
+up from **0/2**. The clean acceptance answer cites human review and human acceptance.
+The model choice answer cites the preferred model and the resource figure. Wall time for
+the two requests was **17.448s**, compared with **109.415s** before the change. These are
+individual runs on the same machine. They do not establish a general latency target.
+
+Changed `investigation_tools.py`, `question_execution.py`, their regression tests and the
+Firefox verification script. This is a scoped improvement in passage coverage and
+validation, not acceptance of arbitrary inference or a larger claim about unseen files.

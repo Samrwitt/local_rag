@@ -149,8 +149,11 @@ def _ocr_languages(preferred: str | None = None) -> str:
     return "+".join(dict.fromkeys(chosen))
 
 
-def run_ocr(path: Path, *, languages: str | None = None) -> tuple[str, str | None]:
+def run_ocr(path: Path, *, languages: str | None = None, seconds: float | None = None) -> tuple[str, str | None]:
     """OCR with preprocess + a couple of page-segmentation modes; keep the best text."""
+    import time
+
+    deadline = time.monotonic() + seconds if seconds is not None else None
     languages = _ocr_languages(languages)
     prepared = None
     try:
@@ -162,6 +165,10 @@ def run_ocr(path: Path, *, languages: str | None = None) -> tuple[str, str | Non
     last_err: str | None = None
     tessdir = _tessdata_dir()
     for psm in ("6", "3", "4"):
+        remaining = 45 if deadline is None else deadline - time.monotonic()
+        if remaining <= 0:
+            last_err = 'OCR timed out'
+            break
         try:
             cmd = ["tesseract", str(prepared), "stdout", "-l", languages, "--psm", psm]
             if tessdir is not None:
@@ -170,14 +177,15 @@ def run_ocr(path: Path, *, languages: str | None = None) -> tuple[str, str | Non
                 cmd,
                 capture_output=True,
                 text=True,
-                timeout=45,
+                timeout=min(45, remaining),
                 check=False,
             )
         except subprocess.TimeoutExpired:
             last_err = "OCR timed out"
             continue
         except FileNotFoundError:
-            return "", "tesseract is not installed"
+            last_err = "tesseract is not installed"
+            break
         if proc.returncode != 0:
             err = (proc.stderr or "").strip().splitlines()
             last_err = f"OCR failed: {err[-1] if err else 'unknown'}"
