@@ -1,0 +1,60 @@
+name: Test portable Shelf on Windows
+
+on:
+  push:
+    branches:
+      - codex/windows-portable-index-check
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Download the unpublished ZIP under test
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: "482137672"
+          ASSET: Shelf-Windows-Portable-Indexing-Fix.zip
+          EXPECTED_SHA: 3f5e478ecc7ecc32013c21909ebda0adbe6f535771f9975070d53b186bf0e383
+        run: |
+          $repo = $env:GITHUB_REPOSITORY
+          $release = gh api "repos/$repo/releases/$env:RELEASE_ID" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or !$release.draft) { throw "Cannot read the unpublished release" }
+          $asset = $release.assets | Where-Object name -eq $env:ASSET
+          if (!$asset -or $asset.state -ne 'uploaded') { throw "The portable ZIP upload is missing or incomplete" }
+          if ($asset.digest -ne "sha256:$env:EXPECTED_SHA") { throw "The draft asset differs from the tested local ZIP" }
+          $zip = Join-Path $env:RUNNER_TEMP $env:ASSET
+          curl.exe --fail --silent --show-error --location --retry 2 -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/octet-stream" "https://api.github.com/repos/$repo/releases/assets/$($asset.id)" -o $zip
+          if ($LASTEXITCODE -ne 0) { throw "Failed to download the draft ZIP" }
+          "SHELF_TEST_ZIP=$zip" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "SHELF_TEST_SHA=$env:EXPECTED_SHA" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Install the test browser
+        run: |
+          python -m pip install playwright==1.55.0
+          python -m playwright install chromium
+
+      - name: Launch the ZIP and verify the indexing pipeline
+        run: python tests/windows_portable_indexing.py "$env:SHELF_TEST_ZIP" "$env:SHELF_TEST_SHA" windows-evidence
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-indexing-evidence
+          path: windows-evidence
+          if-no-files-found: ignore
+          retention-days: 7
